@@ -295,14 +295,6 @@ export default function CommentModal({
     setTimeout(() => searchRef.current?.focus(), 50);
   }, [showLinkPicker]);
 
-  const hasStartedTyping = comment.length > 0;
-
-  useEffect(() => {
-    if (!hasStartedTyping) {
-      setShowEmojiPicker(false);
-    }
-  }, [hasStartedTyping]);
-
   // ── submit ───────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
     if (!comment.trim() || !isNewPin) return;
@@ -582,14 +574,14 @@ export default function CommentModal({
                 </div>
               </div>
             ) : (
-              <div className="group relative text-sm text-gray-700 px-1.5 py-1 bg-gray-50 rounded border border-gray-200 mb-1.5 max-h-[50vh] overflow-y-auto">
+              <div className="group relative text-sm text-gray-700 px-1.5 py-1 pr-7 bg-gray-50 rounded border border-gray-200 mb-1.5 max-h-[50vh] overflow-y-auto">
                 <CommentBody content={existingPin.content} />
                 {canEditExisting && (
                   <IconTooltip label="Edit comment">
                     <button
                       onClick={handleStartEdit}
                       aria-label="Edit comment"
-                      className="absolute top-1 right-1 p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-white opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-1 right-1 p-0.5 rounded border border-gray-200 bg-white shadow-sm text-gray-500 hover:text-gray-900 hover:bg-gray-50 transition-colors"
                     >
                       <Pencil size={11} />
                     </button>
@@ -896,7 +888,7 @@ export default function CommentModal({
                 </button>
               </IconTooltip>
             )}
-            {isNewPin && hasStartedTyping && (
+            {isNewPin && (
               <Popover
                 open={showEmojiPicker}
                 onOpenChange={(open) => {

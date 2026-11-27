@@ -26,7 +26,7 @@ export default defineConfig({
         storageState: 'e2e/.auth/admin.json',
       },
       dependencies: ['setup'],
-      testMatch: /(admin|dashboard|annotation|comments|role-based)\.spec\.ts$/,
+      testMatch: /(admin|dashboard|annotation|comments|comment-toolbar|role-based)\.spec\.ts$/,
     },
     {
       name: 'member',

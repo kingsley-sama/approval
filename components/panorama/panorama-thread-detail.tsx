@@ -172,11 +172,11 @@ export default function PanoramaThreadDetail({
               </div>
             ) : (
               <>
-                <p className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap break-words"><CommentBody content={pin.content} /></p>
+                <p className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap break-words pr-7"><CommentBody content={pin.content} /></p>
                 {canEdit && (
                   <IconTooltip label="Edit comment">
                     <button onClick={() => { setEditText(pin.content); setIsEditing(true); }} aria-label="Edit comment"
-                      className="absolute top-2 right-2 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 opacity-0 group-hover:opacity-100 transition-opacity">
+                      className="absolute top-2 right-2 p-1 rounded border border-border/60 bg-background/90 shadow-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
                       <Pencil size={11} />
                     </button>
                   </IconTooltip>

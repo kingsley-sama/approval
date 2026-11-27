@@ -534,14 +534,14 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
               <>
                 <CommentBody
                   content={pin.content}
-                  className="text-[13px] leading-relaxed text-foreground"
+                  className="text-[13px] leading-relaxed text-foreground pr-7"
                 />
                 {canEdit && (
                   <IconTooltip label="Edit comment">
                     <button
                       onClick={handleStartEdit}
                       aria-label="Edit comment"
-                      className="absolute top-2 right-2 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-2 right-2 p-1 rounded border border-border/60 bg-background/90 shadow-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                     >
                       <Pencil size={11} />
                     </button>
@@ -677,7 +677,7 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                     {/* Optimistic replies have no server id yet, so they can't be
                         edited or deleted until the create round-trip lands. */}
                     {canManageReplies && mine && !isCustomerComment(item) && !item.id.startsWith('opt_') && editingReplyId !== item.id && (
-                      <span className="flex items-center gap-0.5 opacity-0 group-hover/reply:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <span className="flex items-center gap-0.5">
                         <button
                           type="button"
                           onClick={() => beginEditReply(item)}
