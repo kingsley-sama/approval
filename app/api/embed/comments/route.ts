@@ -4,10 +4,15 @@ import { COMMENT_MAX_LENGTH } from '@/lib/validation/schemas';
 import { nanoid } from 'nanoid';
 import { markCustomerAuthored } from '@/lib/comment-permissions';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
-import { validateShareToken } from '@/app/actions/share-links';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { allocateProjectCommentNumber } from '@/lib/comment-numbering';
 import { normalizeUrl, derivePageName, UnsafeUrlError } from '@/lib/website/url';
+import {
+  embedCors as cors,
+  embedJson as json,
+  resolveEmbedProject as resolveProject,
+  attachmentsForComments,
+} from '@/lib/website/embed-share';
 import { captureCommentShot } from '@/lib/website/snapshot/comment-shot';
 
 /**
@@ -28,48 +33,8 @@ import { captureCommentShot } from '@/lib/website/snapshot/comment-shot';
 
 export const runtime = 'nodejs';
 
-function cors(origin: string | null): Record<string, string> {
-  return {
-    // The token is the credential and travels in the payload; no cookies are
-    // involved, so echoing the caller's origin is safe and keeps the browser
-    // happy without maintaining an allowlist of client domains.
-    'Access-Control-Allow-Origin': origin || '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Max-Age': '86400',
-    Vary: 'Origin',
-  };
-}
-
-function json(body: unknown, status: number, origin: string | null) {
-  return NextResponse.json(body, {
-    status,
-    headers: { ...cors(origin), 'Cache-Control': 'no-store' },
-  });
-}
-
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, { status: 204, headers: cors(request.headers.get('origin')) });
-}
-
-/** Resolves the share token to a website project the caller may comment on. */
-async function resolveProject(token: string) {
-  const { success, shareLink } = await validateShareToken(token);
-  if (!success || !shareLink) return { error: 'This feedback link is not valid or has expired.' };
-  if (shareLink.resourceType !== 'website_project') {
-    return { error: 'That key does not belong to a website review.' };
-  }
-
-  const { data } = await supabase
-    .from('markup_projects')
-    .select('id, project_name, site_url, kind')
-    .eq('id', shareLink.resourceId)
-    .maybeSingle();
-
-  const project = data as { id: string; project_name: string; site_url: string | null; kind: string | null } | null;
-  if (!project || project.kind !== 'website') return { error: 'That review no longer exists.' };
-
-  return { project, permissions: shareLink.permissions };
 }
 
 /**
@@ -158,19 +123,23 @@ export async function GET(request: NextRequest) {
     .is('parent_comment_id', null)
     .order('created_at', { ascending: true });
 
-  const comments = ((rows ?? []) as any[])
-    .filter((c) => c.type !== 'reply')
-    .map((c) => ({
-      id: c.id,
-      number: c.display_number ?? c.pin_number ?? 0,
-      content: c.content,
-      author: c.user_name,
-      createdAt: c.created_at,
-      resolved: c.status === 'resolved',
-      x: c.x_position,
-      y: c.y_position,
-      anchor: c.anchor ?? null,
-    }));
+  const visible = ((rows ?? []) as any[]).filter((c) => c.type !== 'reply');
+  // Files the team attached in the workspace are part of the answer, so the
+  // reviewer has to be able to open them from the page they are reviewing.
+  const files = await attachmentsForComments(visible.map((c) => c.id));
+
+  const comments = visible.map((c) => ({
+    id: c.id,
+    number: c.display_number ?? c.pin_number ?? 0,
+    content: c.content,
+    author: c.user_name,
+    createdAt: c.created_at,
+    resolved: c.status === 'resolved',
+    x: c.x_position,
+    y: c.y_position,
+    anchor: c.anchor ?? null,
+    attachments: files[c.id] ?? [],
+  }));
 
   return json(
     { success: true, canComment: resolved.permissions !== 'view', comments },
@@ -336,6 +305,7 @@ export async function POST(request: NextRequest) {
         x: saved.x_position,
         y: saved.y_position,
         anchor: saved.anchor,
+        attachments: [],
       },
     },
     200,

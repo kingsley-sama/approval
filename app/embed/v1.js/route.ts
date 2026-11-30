@@ -1,4 +1,9 @@
 import { NextResponse } from 'next/server';
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_ALLOWED_TYPES,
+  maxBytesForAttachment,
+} from '@/lib/attachment-types';
 
 /**
  * The embed script.
@@ -29,6 +34,16 @@ import { NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
 
+/**
+ * Attachment rules are interpolated from the shared constants rather than
+ * restated in the script, so the widget can never drift from what the API
+ * will actually accept.
+ */
+const ALLOWED_JSON = JSON.stringify([...ATTACHMENT_ALLOWED_TYPES]);
+const MAX_BYTES_JSON = JSON.stringify(
+  Object.fromEntries([...ATTACHMENT_ALLOWED_TYPES].map(t => [t, maxBytesForAttachment(t)])),
+);
+
 const SCRIPT = String.raw`
 (function () {
   'use strict';
@@ -52,6 +67,91 @@ const SCRIPT = String.raw`
   var RESOLVED = '#649256';
   var INK = '#0c3133';
   var NAME_STORE = 'revision_embed_name';
+
+  var ACCEPT = '${ATTACHMENT_ACCEPT}';
+  var ALLOWED = ${ALLOWED_JSON};
+  var MAX_BYTES = ${MAX_BYTES_JSON};
+  // Browsers often report '' for .txt/.doc/.docx, so fall back to the extension.
+  var MIME_BY_EXT = {
+    txt: 'text/plain',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  };
+
+  function mimeOf(file) {
+    if (ALLOWED.indexOf(file.type) !== -1) return file.type;
+    var m = /\.([a-z0-9]+)$/i.exec(file.name || '');
+    var ext = m ? m[1].toLowerCase() : '';
+    return MIME_BY_EXT[ext] || file.type || '';
+  }
+
+  function maxFor(mime) { return MAX_BYTES[mime] || MAX_BYTES['image/png'] || 20971520; }
+
+  function sizeLabel(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return Math.round(bytes / 1024) + ' KB';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+  }
+
+  /** Rejects anything the API would refuse, so the reviewer hears it immediately. */
+  function rejectReason(file) {
+    var mime = mimeOf(file);
+    if (ALLOWED.indexOf(mime) === -1) return file.name + ': that file type is not supported.';
+    if (file.size > maxFor(mime)) return file.name + ': larger than ' + sizeLabel(maxFor(mime)) + '.';
+    return null;
+  }
+
+  /**
+   * Two-step upload per file, matching the authenticated flow: ask for a
+   * presigned URL, PUT the bytes straight to storage, then register the row.
+   * Sequential on purpose — a reviewer's page should not fire ten parallel
+   * uploads from under them.
+   */
+  function uploadFiles(commentId, who, files) {
+    var saved = [];
+    var chain = Promise.resolve();
+    files.forEach(function (file) {
+      chain = chain.then(function () {
+        var mime = mimeOf(file);
+        var common = { key: KEY, commentId: commentId, userName: who };
+        return fetch(API + '/api/embed/attachment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ step: 'sign', fileName: file.name, mimeType: mime, fileSizeBytes: file.size }, common))
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (sig) {
+            if (!sig.success || !sig.signedUrl) throw new Error(sig.error || 'Upload failed.');
+            return fetch(sig.signedUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': mime || 'application/octet-stream' },
+              body: file
+            }).then(function (up) {
+              if (!up.ok) throw new Error('Upload failed.');
+              return sig;
+            });
+          })
+          .then(function (sig) {
+            return fetch(API + '/api/embed/attachment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(Object.assign({
+                step: 'register',
+                storagePath: sig.storagePath,
+                originalFilename: file.name,
+                mimeType: mime,
+                fileSizeBytes: file.size
+              }, common))
+            }).then(function (r) { return r.json(); });
+          })
+          .then(function (res) {
+            if (res && res.success && res.attachment) saved.push(res.attachment);
+            else throw new Error((res && res.error) || 'Upload failed.');
+          });
+      });
+    });
+    return chain.then(function () { return saved; });
+  }
 
   var state = { mode: 'off', comments: [], canComment: false, name: '', pending: null, open: null };
   try { state.name = localStorage.getItem(NAME_STORE) || ''; } catch (e) {}
@@ -134,6 +234,18 @@ const SCRIPT = String.raw`
     '.card .err{color:#c44344;font-size:12px;margin:0 0 8px}',
     '.read{font-size:13px;color:' + INK + ';white-space:pre-wrap;margin:0 0 8px;max-height:180px;overflow:auto}',
     '.meta{font-size:11px;color:#777;margin:0 0 8px}',
+    '.attach{width:100%;margin:0 0 8px;border:1px dashed #cfcfcf;background:#fafafa;border-radius:8px;',
+    'padding:7px 9px;font-size:12px;font-weight:600;color:#555;cursor:pointer;text-align:left}',
+    '.attach:disabled{opacity:.6;cursor:default}',
+    '.files{display:flex;flex-direction:column;gap:5px;margin:0 0 8px}',
+    '.chip{display:flex;align-items:center;gap:6px;background:#f3f3f3;border-radius:6px;padding:5px 7px;font-size:11px}',
+    '.chip .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:' + INK + '}',
+    '.chip .sz{color:#888;flex-shrink:0}',
+    '.chip .rm{background:transparent;border:0;color:#999;cursor:pointer;font-size:15px;line-height:1;padding:0 2px;font-weight:700}',
+    '.atts{margin:0 0 8px;display:flex;flex-direction:column;gap:6px}',
+    '.att{display:flex;align-items:center;gap:6px;font-size:12px;color:#0b66c3;text-decoration:none;word-break:break-all}',
+    '.att:hover{text-decoration:underline}',
+    '.shot{display:block;max-width:100%;border-radius:6px;border:1px solid rgba(0,0,0,.08)}',
     '.hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:' + INK + ';color:#fff;',
     'font-size:12px;padding:7px 14px;border-radius:9999px;pointer-events:none;box-shadow:0 3px 10px rgba(0,0,0,.25)}'
   ].join('');
@@ -267,6 +379,28 @@ const SCRIPT = String.raw`
     var body = document.createElement('p');
     body.className = 'read';
     body.textContent = c.content;
+
+    // Files on the comment — the team's answers as often as the reviewer's own.
+    var atts = document.createElement('div');
+    atts.className = 'atts';
+    (c.attachments || []).forEach(function (a) {
+      var link = document.createElement('a');
+      link.className = 'att';
+      link.href = a.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if ((a.mimeType || '').indexOf('image/') === 0) {
+        var img = document.createElement('img');
+        img.className = 'shot';
+        img.src = a.url;
+        img.alt = a.name;
+        link.appendChild(img);
+      } else {
+        link.textContent = '\u{1F4CE} ' + a.name + ' (' + sizeLabel(a.sizeBytes || 0) + ')';
+      }
+      atts.appendChild(link);
+    });
+
     var row = document.createElement('div');
     row.className = 'row';
     var close = document.createElement('button');
@@ -275,7 +409,9 @@ const SCRIPT = String.raw`
     close.addEventListener('click', clearTransient);
     row.appendChild(close);
 
-    card.appendChild(meta); card.appendChild(body); card.appendChild(row);
+    card.appendChild(meta); card.appendChild(body);
+    if (atts.childNodes.length) card.appendChild(atts);
+    card.appendChild(row);
     root.appendChild(card);
   }
 
@@ -302,6 +438,63 @@ const SCRIPT = String.raw`
 
     var text = document.createElement('textarea');
     text.placeholder = 'What should change here?';
+
+    // Attachments: a screenshot or a PDF usually says it faster than prose.
+    var picked = [];
+    var fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.accept = ACCEPT;
+    fileInput.style.display = 'none';
+
+    var chips = document.createElement('div');
+    chips.className = 'files';
+
+    var attach = document.createElement('button');
+    attach.className = 'attach';
+    attach.type = 'button';
+    attach.textContent = '\u{1F4CE} Attach files';
+    attach.addEventListener('click', function () { fileInput.click(); });
+
+    function drawChips() {
+      chips.textContent = '';
+      picked.forEach(function (file, i) {
+        var chip = document.createElement('div');
+        chip.className = 'chip';
+        var nm = document.createElement('span');
+        nm.className = 'nm';
+        nm.textContent = file.name;
+        var sz = document.createElement('span');
+        sz.className = 'sz';
+        sz.textContent = sizeLabel(file.size);
+        var rm = document.createElement('button');
+        rm.className = 'rm';
+        rm.type = 'button';
+        rm.textContent = '\u00D7';
+        rm.setAttribute('aria-label', 'Remove ' + file.name);
+        rm.addEventListener('click', function () { picked.splice(i, 1); drawChips(); });
+        chip.appendChild(nm); chip.appendChild(sz); chip.appendChild(rm);
+        chips.appendChild(chip);
+      });
+    }
+
+    fileInput.addEventListener('change', function () {
+      var rejected = [];
+      Array.prototype.forEach.call(fileInput.files || [], function (file) {
+        var why = rejectReason(file);
+        if (why) rejected.push(why);
+        else picked.push(file);
+      });
+      // Let the same file be picked again after being removed.
+      fileInput.value = '';
+      if (rejected.length) {
+        err.textContent = rejected.join(' ');
+        err.style.display = 'block';
+      } else {
+        err.style.display = 'none';
+      }
+      drawChips();
+    });
 
     var row = document.createElement('div');
     row.className = 'row';
@@ -338,10 +531,35 @@ const SCRIPT = String.raw`
             save.disabled = false; save.textContent = 'Send';
             return;
           }
-          state.comments.push(res.comment);
-          clearTransient();
-          setMode('off');
-          renderPins();
+          var comment = res.comment;
+          if (!picked.length) {
+            state.comments.push(comment);
+            clearTransient();
+            setMode('off');
+            renderPins();
+            return;
+          }
+          // The comment is saved; files follow. A failed upload must never
+          // discard the comment itself, so it is reported and the rest kept.
+          save.textContent = 'Attaching…';
+          return uploadFiles(comment.id, who, picked)
+            .then(function (saved) {
+              comment.attachments = saved;
+              state.comments.push(comment);
+              clearTransient();
+              setMode('off');
+              renderPins();
+            })
+            .catch(function (e) {
+              comment.attachments = [];
+              state.comments.push(comment);
+              renderPins();
+              err.textContent = 'Comment saved, but the files did not upload: ' +
+                ((e && e.message) || 'unknown error');
+              err.style.display = 'block';
+              save.disabled = false;
+              save.textContent = 'Send';
+            });
         })
         .catch(function () {
           err.textContent = 'Could not reach the feedback server.';
@@ -352,7 +570,9 @@ const SCRIPT = String.raw`
 
     row.appendChild(cancel); row.appendChild(save);
     card.appendChild(title); card.appendChild(err);
-    card.appendChild(nameInput); card.appendChild(text); card.appendChild(row);
+    card.appendChild(nameInput); card.appendChild(text);
+    card.appendChild(chips); card.appendChild(attach); card.appendChild(fileInput);
+    card.appendChild(row);
     root.appendChild(card);
     setTimeout(function () { (state.name ? text : nameInput).focus(); }, 30);
   }
