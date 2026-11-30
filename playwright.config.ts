@@ -64,7 +64,7 @@ export default defineConfig({
       timeout: 150_000,
       // website.spec needs a live review (env); website-proxy and
       // website-viewer run on fixtures and need nothing.
-      testMatch: /website(-proxy|-viewer)?\.spec\.ts/,
+      testMatch: /(website(-proxy|-viewer)?|embed-attachments)\.spec\.ts/,
     },
   ],
   webServer: {

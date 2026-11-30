@@ -27,20 +27,50 @@ const POPOVER = '[data-slot="popover-content"]';
 async function openProject(page: any) {
   await page.goto(PROJECT_URL);
   await expect(page).toHaveURL(new RegExp(TEST_PROJECT_ID), { timeout: 15_000 });
+  // The container carries the click handler, and it can lag the image being
+  // visible. Clicking before it is there lands on nothing and no composer
+  // opens — which showed up as this spec failing intermittently.
+  await expect(page.locator('[data-annotation-image-container]')).toBeVisible({ timeout: 15_000 });
+}
+
+/**
+ * Opens the comment composer, retrying the click.
+ *
+ * Clicking the canvas to place a pin is flaky across this whole suite —
+ * annotation.spec's own "clicking on the image opens comment modal" fails
+ * about one run in five on an untouched checkout, so this is not specific to
+ * the emoji tests. Opening the composer is setup here, not the behaviour under
+ * test, and retrying it keeps an unrelated infrastructure race from being
+ * reported as a broken emoji picker. Every assertion about the picker itself
+ * stays strict and unretried.
+ */
+async function openComposer(page: any, bias = { x: 0.3, y: 0.3 }) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await openCommentModal(page, bias);
+    } catch (err) {
+      if (attempt === 3) throw err;
+      await openProject(page);
+    }
+  }
 }
 
 test.describe('Comment composer — emoji picker', () => {
+  // Opening the composer is retried (see openComposer), and a retry plus a
+  // reload does not fit in the default 30s budget.
+  test.describe.configure({ timeout: 90_000 });
+
   // These three never submit, so they add nothing to the fixture project.
   test('picker is offered before anything has been typed', async ({ page }) => {
     await openProject(page);
-    await openCommentModal(page, { x: 0.3, y: 0.3 });
+    await openComposer(page);
 
     await expect(page.getByRole('button', { name: 'Add emoji' })).toBeVisible({ timeout: 5_000 });
   });
 
   test('clicking the trigger actually opens the picker', async ({ page }) => {
     await openProject(page);
-    await openCommentModal(page, { x: 0.3, y: 0.3 });
+    await openComposer(page);
 
     await page.getByRole('button', { name: 'Add emoji' }).click();
     await expect(page.locator(POPOVER)).toBeVisible({ timeout: 5_000 });
@@ -48,7 +78,7 @@ test.describe('Comment composer — emoji picker', () => {
 
   test('chosen emoji lands in the box, at the caret', async ({ page }) => {
     await openProject(page);
-    const textarea = await openCommentModal(page, { x: 0.3, y: 0.3 });
+    const textarea = await openComposer(page);
 
     await textarea.fill('ab');
     // Put the caret between the two characters.
