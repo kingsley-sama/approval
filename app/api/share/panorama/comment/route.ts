@@ -11,6 +11,7 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { markCustomerAuthored } from '@/lib/comment-permissions';
+import { retractOwnComment } from '@/lib/comment-retraction';
 
 function clampPitch(v: number) { return Math.max(-90, Math.min(90, Number.isFinite(v) ? v : 0)); }
 function clampYaw(v: number) { return Math.max(-180, Math.min(180, Number.isFinite(v) ? v : 0)); }
@@ -98,6 +99,71 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Invalid input data' }, { status: 400 });
     }
     console.error('Panorama share comment error:', err);
+    return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+// ── DELETE: a guest takes back their own panorama comment ─────────────────
+const RetractSchema = z.object({
+  token: z.string().min(1),
+  commentId: z.string().min(1),
+  userName: z.string().trim().min(1).max(150),
+});
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    if (!checkRateLimit(`share-panorama-retract:${ip}`, 60_000, 20)) {
+      return NextResponse.json(
+        { success: false, error: 'Too many requests. Please try again later.' },
+        { status: 429 },
+      );
+    }
+
+    const parsed = RetractSchema.parse(await request.json());
+
+    const { success, shareLink, error } = await validateShareToken(parsed.token);
+    if (!success || !shareLink) {
+      return NextResponse.json({ success: false, error: error || 'Invalid share link' }, { status: 403 });
+    }
+    if (shareLink.resourceType !== 'panorama_project') {
+      return NextResponse.json({ success: false, error: 'Invalid share link' }, { status: 403 });
+    }
+    if (shareLink.permissions === 'view') {
+      return NextResponse.json(
+        { success: false, error: 'You do not have permission to change comments' },
+        { status: 403 },
+      );
+    }
+
+    const result = await retractOwnComment({
+      supabase,
+      table: 'panorama_comments',
+      commentId: parsed.commentId,
+      userName: parsed.userName,
+      // The comment must hang off an image of the panorama this token covers.
+      verifyAccess: async row => {
+        const { data: image } = await supabase
+          .from('panorama_images')
+          .select('panorama_project_id')
+          .eq('id', row.panorama_image_id)
+          .maybeSingle();
+        return (
+          (image as { panorama_project_id: string } | null)?.panorama_project_id ===
+          shareLink.resourceId
+        );
+      },
+    });
+
+    if (!result.ok) {
+      return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+    }
+    return NextResponse.json({ success: true, commentId: parsed.commentId });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      return NextResponse.json({ success: false, error: 'Invalid input data' }, { status: 400 });
+    }
+    console.error('Panorama retract error:', err);
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -13,6 +13,7 @@ import {
   resolveEmbedProject as resolveProject,
   attachmentsForComments,
 } from '@/lib/website/embed-share';
+import { retractOwnComment } from '@/lib/comment-retraction';
 import { captureCommentShot } from '@/lib/website/snapshot/comment-shot';
 
 /**
@@ -311,4 +312,52 @@ export async function POST(request: NextRequest) {
     200,
     origin
   );
+}
+
+// ── DELETE: a reviewer takes back their own comment ───────────────────────
+const DeleteSchema = z.object({
+  key: z.string().min(1),
+  commentId: z.string().min(1),
+  userName: z.string().trim().min(1).max(150),
+});
+
+export async function DELETE(request: NextRequest) {
+  const origin = request.headers.get('origin');
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  if (!checkRateLimit(`embed-retract:${ip}`, 60_000, 20)) {
+    return json({ success: false, error: 'Too many requests. Try again shortly.' }, 429, origin);
+  }
+
+  let parsed;
+  try {
+    parsed = DeleteSchema.parse(await request.json());
+  } catch {
+    return json({ success: false, error: 'Invalid input.' }, 400, origin);
+  }
+
+  const resolved = await resolveProject(parsed.key);
+  if ('error' in resolved) return json({ success: false, error: resolved.error }, 403, origin);
+  if (resolved.permissions === 'view') {
+    return json({ success: false, error: 'This link is read-only.' }, 403, origin);
+  }
+
+  const result = await retractOwnComment({
+    supabase,
+    table: 'markup_comments',
+    commentId: parsed.commentId,
+    userName: parsed.userName,
+    // The comment must belong to a page of this review, not merely exist.
+    verifyAccess: async row => {
+      const { data } = await supabase
+        .from('markup_threads')
+        .select('project_id')
+        .eq('id', row.thread_id)
+        .maybeSingle();
+      return (data as { project_id: string } | null)?.project_id === resolved.project.id;
+    },
+  });
+
+  if (!result.ok) return json({ success: false, error: result.error }, result.status, origin);
+  return json({ success: true, commentId: parsed.commentId }, 200, origin);
 }

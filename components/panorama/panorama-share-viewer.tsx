@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { TruncatedName } from '@/components/ui/truncated-name';
-import { X } from 'lucide-react';
+import { X, Trash2 } from 'lucide-react';
 import type { PanoramaHotspot } from '@/components/panorama/panorama-viewer';
 import PanoramaCommentModal from '@/components/panorama/panorama-comment-modal';
 import CommentBody from '@/components/annotation/comment-body';
@@ -97,6 +97,43 @@ export default function PanoramaShareViewer({
   );
 
   const selected = current?.comments.find(c => c.id === selectedId) ?? null;
+
+  const [retractArmed, setRetractArmed] = useState(false);
+  const [isRetracting, setIsRetracting] = useState(false);
+  const [retractError, setRetractError] = useState<string | null>(null);
+
+  // A guest may take back a comment they wrote. The row survives with status
+  // 'deleted' (lib/comment-retraction.ts); it just leaves the panorama.
+  const canRetract =
+    canComment &&
+    !!selected &&
+    !!guestName &&
+    selected.author.trim().toLowerCase() === guestName.trim().toLowerCase();
+
+  const handleRetract = async () => {
+    if (!selected) return;
+    if (!retractArmed) { setRetractArmed(true); return; }
+    setIsRetracting(true);
+    setRetractError(null);
+    const res = await fetch('/api/share/panorama/comment', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, commentId: selected.id, userName: guestName }),
+    })
+      .then(r => r.json())
+      .catch(() => ({ success: false, error: 'Could not reach the server' }));
+    setIsRetracting(false);
+    if (!res?.success) {
+      setRetractError(res?.error || 'Could not remove that comment.');
+      setRetractArmed(false);
+      return;
+    }
+    setImagesState(prev =>
+      prev.map(img => ({ ...img, comments: img.comments.filter(c => c.id !== selected.id) })),
+    );
+    setSelectedId(null);
+    setRetractArmed(false);
+  };
 
   /** Ask for a display name once (stored per-host) before a guest can comment. */
   const persistGuestName = (name: string) => {
@@ -225,7 +262,7 @@ export default function PanoramaShareViewer({
           <div className="absolute top-4 right-4 z-30 w-72 rounded-xl bg-white shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b bg-gray-50">
               <span className="text-xs font-semibold">Comment #{selected.number}</span>
-              <button onClick={() => setSelectedId(null)} className="text-gray-500 hover:text-gray-800">
+              <button onClick={() => { setSelectedId(null); setRetractArmed(false); setRetractError(null); }} className="text-gray-500 hover:text-gray-800">
                 <X size={15} />
               </button>
             </div>
@@ -234,6 +271,22 @@ export default function PanoramaShareViewer({
               <p className="text-sm text-gray-700 whitespace-pre-wrap break-words"><CommentBody content={selected.content} /></p>
               {selected.status === 'resolved' && (
                 <span className="text-[10px] font-medium text-green-600">Resolved</span>
+              )}
+              {retractError && <p className="text-[11px] text-red-600">{retractError}</p>}
+              {canRetract && (
+                <button
+                  type="button"
+                  onClick={handleRetract}
+                  disabled={isRetracting}
+                  className={`mt-1 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                    retractArmed
+                      ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                      : 'text-gray-500 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <Trash2 size={11} />
+                  {isRetracting ? 'Removing…' : retractArmed ? 'Click again to remove' : 'Remove my comment'}
+                </button>
               )}
             </div>
           </div>

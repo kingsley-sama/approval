@@ -234,6 +234,8 @@ const SCRIPT = String.raw`
     '.card .err{color:#c44344;font-size:12px;margin:0 0 8px}',
     '.read{font-size:13px;color:' + INK + ';white-space:pre-wrap;margin:0 0 8px;max-height:180px;overflow:auto}',
     '.meta{font-size:11px;color:#777;margin:0 0 8px}',
+    '.card .danger{background:#fdecec;color:#c0392b}',
+    '.card .danger:disabled{opacity:.6;cursor:default}',
     '.attach{width:100%;margin:0 0 8px;border:1px dashed #cfcfcf;background:#fafafa;border-radius:8px;',
     'padding:7px 9px;font-size:12px;font-weight:600;color:#555;cursor:pointer;text-align:left}',
     '.attach:disabled{opacity:.6;cursor:default}',
@@ -401,8 +403,54 @@ const SCRIPT = String.raw`
       atts.appendChild(link);
     });
 
+    var rerr = document.createElement('p');
+    rerr.className = 'err';
+    rerr.style.display = 'none';
+
     var row = document.createElement('div');
     row.className = 'row';
+
+    // Reviewers may take back their own comment. Identity is the name they
+    // comment under, the same rule the server enforces.
+    var mine = state.canComment && state.name &&
+      (c.author || '').trim().toLowerCase() === state.name.trim().toLowerCase();
+    if (mine) {
+      var del = document.createElement('button');
+      del.className = 'danger';
+      del.textContent = 'Remove';
+      var armed = false;
+      del.addEventListener('click', function () {
+        // Two taps rather than a confirm() dialog: the widget lives on someone
+        // else's page and must not throw browser modals at them.
+        if (!armed) { armed = true; del.textContent = 'Tap again to remove'; return; }
+        del.disabled = true; del.textContent = 'Removing…';
+        rerr.style.display = 'none';
+        fetch(API + '/api/embed/comments', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: KEY, commentId: c.id, userName: state.name })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (!res.success) {
+              rerr.textContent = res.error || 'That could not be removed.';
+              rerr.style.display = 'block';
+              del.disabled = false; del.textContent = 'Remove'; armed = false;
+              return;
+            }
+            state.comments = state.comments.filter(function (x) { return x.id !== c.id; });
+            clearTransient();
+            renderPins();
+          })
+          .catch(function () {
+            rerr.textContent = 'Could not reach the feedback server.';
+            rerr.style.display = 'block';
+            del.disabled = false; del.textContent = 'Remove'; armed = false;
+          });
+      });
+      row.appendChild(del);
+    }
+
     var close = document.createElement('button');
     close.className = 'cancel';
     close.textContent = 'Close';
@@ -411,7 +459,7 @@ const SCRIPT = String.raw`
 
     card.appendChild(meta); card.appendChild(body);
     if (atts.childNodes.length) card.appendChild(atts);
-    card.appendChild(row);
+    card.appendChild(rerr); card.appendChild(row);
     root.appendChild(card);
   }
 

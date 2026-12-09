@@ -56,6 +56,7 @@ async function getNextPinNumber(
     .from('panorama_comments')
     .select('*', { count: 'exact', head: true })
     .eq('panorama_image_id', imageId)
+    .neq('status', 'deleted')
     .neq('type', 'reply');
   return (count ?? 0) + 1;
 }
@@ -74,6 +75,7 @@ export async function getPanoramaCommentsForImages(
     .from('panorama_comments')
     .select('*')
     .in('panorama_image_id', imageIds)
+    .neq('status', 'deleted')
     .order('created_at', { ascending: true });
 
   if (error) {
@@ -106,6 +108,7 @@ export async function getPanoramaReplies(commentId: string): Promise<PanoramaCom
     .select('*')
     .eq('parent_comment_id', commentId)
     .eq('type', 'reply')
+    .neq('status', 'deleted')
     .order('created_at', { ascending: true });
 
   if (error) {

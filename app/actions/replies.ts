@@ -50,6 +50,7 @@ export async function getRepliesForComment(commentId: string): Promise<CommentRe
     .select('*')
     .eq('parent_comment_id', commentId)
     .eq('type', 'reply')
+    .neq('status', 'deleted')
     .order('created_at', { ascending: true });
 
   let replies: CommentReply[];

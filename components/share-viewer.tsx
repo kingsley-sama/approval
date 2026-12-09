@@ -363,6 +363,31 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
     }
   };
 
+  /**
+   * Takes back a comment this guest wrote. The row survives with status
+   * 'deleted' (see lib/comment-retraction.ts); here it simply leaves the view.
+   */
+  const handleRetractComment = useCallback(async (commentId: string) => {
+    if (!guestName) return { success: false, error: 'Please confirm your name first' };
+
+    const res = await fetch('/api/share/comment/retract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, commentId, userName: guestName }),
+    })
+      .then(r => r.json())
+      .catch(() => ({ success: false, error: 'Could not reach the server' }));
+
+    if (res?.success) {
+      // Drop it locally rather than refetching the whole review.
+      setThreads(prev =>
+        prev.map(t => ({ ...t, pins: t.pins.filter(p => p.id !== commentId) })),
+      );
+      setSelectedPin(null);
+    }
+    return res as { success: boolean; error?: string };
+  }, [guestName, token]);
+
   const handleEditComment = useCallback(async (commentId: string, newText: string) => {
     const trimmed = newText.trim();
     if (!trimmed) return { success: false, error: 'Comment cannot be empty' };
@@ -922,6 +947,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
             readOnly
             canResolve={canComment}
             onEditComment={canComment ? handleEditComment : undefined}
+            onRetractComment={canComment ? handleRetractComment : undefined}
             onDeleteAttachment={canComment ? handleGuestDeleteAttachment : undefined}
             allowReply={canComment}
             createReplyFn={canComment ? handleGuestCreateReply : undefined}
@@ -1175,6 +1201,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
             onSubmit={canComment ? handleAddComment : async () => {}}
             onResolve={canComment && !isNewPin ? handleResolve : undefined}
             onEditComment={canComment ? handleEditComment : undefined}
+            onRetractComment={canComment ? handleRetractComment : undefined}
             createReplyFn={canComment ? handleGuestCreateReply : undefined}
             isFullscreen={isFullscreen}
             disableAttachments={!canComment}

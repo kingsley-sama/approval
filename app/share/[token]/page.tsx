@@ -101,6 +101,7 @@ export default async function SharePage({ params }: SharePageProps) {
     const { data: commentRows } = await supabase
       .from('panorama_comments')
       .select('*')
+      .neq('status', 'deleted')
       .in('panorama_image_id', images.map((i: any) => i.id).length ? images.map((i: any) => i.id) : ['__none__'])
       .neq('type', 'reply')
       .order('created_at', { ascending: true });
@@ -179,6 +180,7 @@ export default async function SharePage({ params }: SharePageProps) {
       .from('markup_comments')
       .select('*')
       .eq('thread_id', shareLink!.resourceId)
+      .neq('status', 'deleted')
       .order('created_at', { ascending: true })
       .order('display_number', { ascending: true, nullsFirst: false });
 
@@ -228,6 +230,7 @@ export default async function SharePage({ params }: SharePageProps) {
           .from('markup_comments')
           .select('*')
           .eq('thread_id', t.id)
+          .neq('status', 'deleted')
           .order('created_at', { ascending: true })
           .order('display_number', { ascending: true, nullsFirst: false })
           .then(async ({ data }) => ({

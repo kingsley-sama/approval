@@ -25,7 +25,7 @@ export function embedCors(origin: string | null): Record<string, string> {
     // involved, so echoing the caller's origin is safe and keeps the browser
     // happy without maintaining an allowlist of client domains.
     'Access-Control-Allow-Origin': origin || '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',

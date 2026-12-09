@@ -144,6 +144,7 @@ export async function getCommentsForThreads(threadIds: string[]): Promise<Record
     .from('markup_comments')
     .select('*')
     .in('thread_id', threadIds)
+    .neq('status', 'deleted')
     .order('created_at', { ascending: true })
     .order('display_number', { ascending: true, nullsFirst: false });
 
@@ -180,6 +181,7 @@ export async function getThreadComments(threadId: string): Promise<DbComment[]> 
     .from('markup_comments')
     .select('*')
     .eq('thread_id', threadId)
+    .neq('status', 'deleted')
     .order('created_at', { ascending: true })
     .order('display_number', { ascending: true, nullsFirst: false });
 

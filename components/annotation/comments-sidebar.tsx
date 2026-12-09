@@ -57,6 +57,10 @@ interface CommentsSidebarProps {
   onEditComment?: (commentId: string, newText: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteAttachment?: (commentId: string, attachmentId: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
+  /** Lets the client who wrote a comment or reply take it back. Distinct from
+   *  onDeleteComment, which is the team's delete and never touches a
+   *  customer's words (migration 024). */
+  onRetractComment?: (commentId: string) => Promise<{ success: boolean; error?: string }>;
   currentUser?: string;
   userRole?: string;
   /** Required to enable attachment uploads in replies (authenticated flow). */
@@ -95,6 +99,10 @@ interface ThreadDetailProps {
   onEditComment?: (commentId: string, newText: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteAttachment?: (commentId: string, attachmentId: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
+  /** Lets the client who wrote a comment or reply take it back. Distinct from
+   *  onDeleteComment, which is the team's delete and never touches a
+   *  customer's words (migration 024). */
+  onRetractComment?: (commentId: string) => Promise<{ success: boolean; error?: string }>;
   currentUser?: string;
   userRole?: string;
   projectId?: string;
@@ -110,7 +118,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComment, onDeleteAttachment, onDeleteComment, currentUser, userRole, projectId, allowReply, createReplyFn, uploadAttachmentsFn, restrictAttachmentsToOwn }: ThreadDetailProps) {
+function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComment, onDeleteAttachment, onDeleteComment, onRetractComment, currentUser, userRole, projectId, allowReply, createReplyFn, uploadAttachmentsFn, restrictAttachmentsToOwn }: ThreadDetailProps) {
   const [reply, setReply] = useState('');
   const [replies, setReplies] = useState<CommentReply[]>([]);
   const [isLoadingReplies, setIsLoadingReplies] = useState(true);
@@ -122,6 +130,9 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
   const [editError, setEditError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const replyFileInputRef = useRef<HTMLInputElement>(null);
+  const [retractingId, setRetractingId] = useState<string | null>(null);
+  const [armedRetractId, setArmedRetractId] = useState<string | null>(null);
+  const [retractError, setRetractError] = useState<string | null>(null);
   const [pendingReplyFiles, setPendingReplyFiles] = useState<{ id: string; file: File; originalSize: number; compressedSize: number; didCompress: boolean }[]>([]);
   const [replyAttachmentError, setReplyAttachmentError] = useState<string | null>(null);
   const [isDraggingReply, setIsDraggingReply] = useState(false);
@@ -136,6 +147,27 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
   // these controls: the server actions require a session, so showing them would
   // only produce failures.
   const canManageReplies = !readOnly;
+
+  /** A client taking back their own comment or reply. Two clicks, no dialog. */
+  const retract = async (id: string, onGone: () => void) => {
+    if (!onRetractComment) return;
+    if (armedRetractId !== id) { setArmedRetractId(id); setRetractError(null); return; }
+    setRetractingId(id);
+    const res = await onRetractComment(id);
+    setRetractingId(null);
+    setArmedRetractId(null);
+    if (!res.success) { setRetractError(res.error || 'Could not remove that.'); return; }
+    setRetractError(null);
+    onGone();
+  };
+
+  const canRetract = (c: { user_name?: string; author?: string; author_role?: string | null; authorRole?: string | null; id: string }) =>
+    !!onRetractComment &&
+    isCustomerComment(c) &&
+    !c.id.startsWith('opt_') &&
+    (c.user_name ?? c.author ?? '').trim().toLowerCase() ===
+      (currentUser ?? currentUserName).trim().toLowerCase();
+
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
   const [editingReplyText, setEditingReplyText] = useState('');
   const [isSavingReply, setIsSavingReply] = useState(false);
@@ -536,6 +568,9 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                   content={pin.content}
                   className="text-[13px] leading-relaxed text-foreground pr-7"
                 />
+                {retractError && (
+                  <p className="mt-1 text-[11px] text-red-600">{retractError}</p>
+                )}
                 {canEdit && (
                   <IconTooltip label="Edit comment">
                     <button
@@ -544,6 +579,22 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                       className="absolute top-2 right-2 p-1 rounded border border-border/60 bg-background/90 shadow-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                     >
                       <Pencil size={11} />
+                    </button>
+                  </IconTooltip>
+                )}
+                {canRetract({ ...pin, user_name: pin.author }) && (
+                  <IconTooltip label={armedRetractId === pin.id ? 'Click again to remove' : 'Remove my comment'}>
+                    <button
+                      onClick={() => retract(pin.id, onBack)}
+                      disabled={retractingId === pin.id}
+                      aria-label="Remove my comment"
+                      className={`absolute top-2 right-10 p-1 rounded border shadow-sm transition-colors disabled:opacity-60 ${
+                        armedRetractId === pin.id
+                          ? 'border-red-300 bg-red-50 text-red-600'
+                          : 'border-border/60 bg-background/90 text-muted-foreground hover:bg-red-50 hover:text-red-600'
+                      }`}
+                    >
+                      <Trash2 size={11} />
                     </button>
                   </IconTooltip>
                 )}
@@ -676,6 +727,22 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                     </span>
                     {/* Optimistic replies have no server id yet, so they can't be
                         edited or deleted until the create round-trip lands. */}
+                    {canRetract(item) && (
+                      <button
+                        type="button"
+                        onClick={() => retract(item.id, () => setReplies(prev => prev.filter(r => r.id !== item.id)))}
+                        disabled={retractingId === item.id}
+                        title="Remove my reply"
+                        aria-label="Remove my reply"
+                        className={`p-0.5 rounded transition-colors disabled:opacity-60 ${
+                          armedRetractId === item.id
+                            ? 'text-red-200 bg-red-600/30'
+                            : mine ? 'text-primary-foreground/70 hover:text-primary-foreground' : 'text-muted-foreground hover:text-red-600'
+                        }`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                     {canManageReplies && mine && !isCustomerComment(item) && !item.id.startsWith('opt_') && editingReplyId !== item.id && (
                       <span className="flex items-center gap-0.5">
                         <button
@@ -1016,6 +1083,7 @@ export default function CommentsSidebar({
   onEditComment,
   onDeleteAttachment,
   onDeleteComment,
+  onRetractComment,
   currentUser,
   userRole,
   projectId,
@@ -1417,6 +1485,7 @@ export default function CommentsSidebar({
             readOnly={readOnly}
             canResolve={canResolve}
             onEditComment={onEditComment}
+            onRetractComment={onRetractComment}
             onDeleteAttachment={onDeleteAttachment}
             onDeleteComment={(id) => {
               const result = onDeleteComment?.(id);

@@ -59,6 +59,10 @@ interface CommentModalProps {
   onEditComment?: (commentId: string, newText: string) => Promise<{ success: boolean; error?: string }>;
   onResolve?: (commentId: string) => void;
   onDeleteComment?: (commentId: string) => Promise<void>;
+  /** Lets the client who wrote a comment take it back (see
+   *  lib/comment-retraction.ts). Separate from onDeleteComment on purpose:
+   *  that is the team's delete and must never reach a customer comment. */
+  onRetractComment?: (commentId: string) => Promise<{ success: boolean; error?: string }>;
   onUndoShape?: () => void;
   canUndoShape?: boolean;
   /** Override how a reply is created (e.g. share-link guests post via the
@@ -93,6 +97,7 @@ export default function CommentModal({
   onEditComment,
   onResolve,
   onDeleteComment,
+  onRetractComment,
   onUndoShape,
   canUndoShape = false,
   createReplyFn,
@@ -173,6 +178,34 @@ export default function CommentModal({
     !!onDeleteComment &&
     (ELEVATED_ROLES.includes(userRole) ||
       (existingPin.author?.trim().toLowerCase() === currentUser.trim().toLowerCase()));
+
+  // The mirror image of canDeleteExisting: this is for the client's own words,
+  // which the team may not delete.
+  const canRetractExisting =
+    !!existingPin &&
+    !isNewPin &&
+    !!onRetractComment &&
+    isCustomerComment(existingPin) &&
+    existingPin.author?.trim().toLowerCase() === currentUser.trim().toLowerCase();
+
+  const [retractArmed, setRetractArmed] = useState(false);
+  const [isRetracting, setIsRetracting] = useState(false);
+  const [retractError, setRetractError] = useState<string | null>(null);
+
+  const handleRetract = async () => {
+    if (!existingPin || !onRetractComment) return;
+    if (!retractArmed) { setRetractArmed(true); return; }
+    setIsRetracting(true);
+    setRetractError(null);
+    const res = await onRetractComment(existingPin.id);
+    setIsRetracting(false);
+    if (!res.success) {
+      setRetractError(res.error || 'Could not remove that comment.');
+      setRetractArmed(false);
+      return;
+    }
+    onClose();
+  };
 
   const handleStartEdit = () => {
     if (!existingPin) return;
@@ -516,6 +549,23 @@ export default function CommentModal({
                 </button>
               </IconTooltip>
             )}
+            {canRetractExisting && (
+              <IconTooltip label={retractArmed ? 'Click again to remove' : 'Remove my comment'}>
+                <button
+                  onClick={handleRetract}
+                  disabled={isRetracting}
+                  aria-label="Remove my comment"
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                    retractArmed
+                      ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                      : 'text-gray-500 hover:text-red-600 hover:bg-red-50'
+                  } disabled:opacity-60`}
+                >
+                  <Trash2 size={12} />
+                  <span>{isRetracting ? 'Removing…' : retractArmed ? 'Confirm' : 'Remove'}</span>
+                </button>
+              </IconTooltip>
+            )}
             {canDeleteExisting && (
               <IconTooltip label="Delete comment">
                 <button
@@ -538,6 +588,10 @@ export default function CommentModal({
             </IconTooltip>
           </div>
         </div>
+
+        {retractError && (
+          <p className="mb-1.5 text-[11px] text-red-600">{retractError}</p>
+        )}
 
         {/* ── Body ── */}
         {existingPin && !isNewPin ? (

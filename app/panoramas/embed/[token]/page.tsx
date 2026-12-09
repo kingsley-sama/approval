@@ -34,6 +34,7 @@ export default async function PanoramaEmbedPage({ params }: PanoramaEmbedPagePro
   const { data: commentRows } = await supabase
     .from('panorama_comments')
     .select('*')
+    .neq('status', 'deleted')
     .in('panorama_image_id', images.map((i: any) => i.id).length ? images.map((i: any) => i.id) : ['__none__'])
     .neq('type', 'reply')
     .order('created_at', { ascending: true });
