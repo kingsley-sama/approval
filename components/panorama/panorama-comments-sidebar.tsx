@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, MessageSquare } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, MessageSquare, Trash2 } from 'lucide-react';
 import PanoramaThreadDetail from './panorama-thread-detail';
 import CommentBody from '@/components/annotation/comment-body';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
+import { isCustomerComment } from '@/lib/comment-permissions';
 
 export interface PanoramaSidebarPin {
   id: string;
@@ -104,6 +106,12 @@ export default function PanoramaCommentsSidebar({
     setOpenThreadPin(pin);
   };
 
+  // Same rule as the thread view's Delete, so it can be reached from the list.
+  const canDeletePin = (pin: PanoramaSidebarPin) =>
+    !isCustomerComment(pin) &&
+    (['admin', 'pm'].includes(userRole) ||
+      pin.author.trim().toLowerCase() === currentUser.trim().toLowerCase());
+
   const renderPin = (pin: PanoramaSidebarPin) => {
     return (
       <div
@@ -152,6 +160,17 @@ export default function PanoramaCommentsSidebar({
                   <MessageSquare size={12} strokeWidth={1.75} />
                   {pin.replyCount}
                 </span>
+              )}
+              {canDeletePin(pin) && (
+                <IconTooltip label="Delete comment">
+                  <button
+                    onClick={e => { e.stopPropagation(); onDeleteComment(pin.id); }}
+                    aria-label="Delete comment"
+                    className="text-[11px] px-2 py-0.5 rounded flex items-center gap-1 bg-gray-100 text-gray-600 hover:bg-red-50 hover:text-red-600 transition-colors"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </IconTooltip>
               )}
               <button
                 onClick={e => { e.stopPropagation(); onResolve(pin.id); }}

@@ -1110,6 +1110,37 @@ export default function CommentsSidebar({
     !isCustomerComment(pin) &&
     ((userRole && ELEVATED_ROLES.includes(userRole)) || isMineInline(pin.author));
 
+  // Delete / Remove straight from the list too, with the same rules and the
+  // same confirm dialogs as the thread view. A pin still saving (local_ id)
+  // has nothing on the server to delete yet.
+  const confirm = useConfirm();
+  const [listActionError, setListActionError] = useState<{ id: string; message: string } | null>(null);
+  const [removingPinId, setRemovingPinId] = useState<string | null>(null);
+
+  const canDeletePin = (pin: Pin) =>
+    !readOnly &&
+    !!onDeleteComment &&
+    !pin.id.startsWith('local_') &&
+    !isCustomerComment(pin) &&
+    ((userRole && ELEVATED_ROLES.includes(userRole)) || isMineInline(pin.author));
+
+  const canRemovePin = (pin: Pin) =>
+    !!onRetractComment &&
+    !pin.id.startsWith('local_') &&
+    isCustomerComment(pin) &&
+    !!(currentUser ?? '').trim() &&
+    isMineInline(pin.author);
+
+  const removePin = async (pin: Pin) => {
+    if (!onRetractComment) return;
+    setListActionError(null);
+    if (!(await confirm(removeOwnCommentConfirm('comment')))) return;
+    setRemovingPinId(pin.id);
+    const res = await onRetractComment(pin.id);
+    setRemovingPinId(null);
+    if (!res.success) setListActionError({ id: pin.id, message: res.error || 'Could not remove that comment.' });
+  };
+
   const beginInlineEdit = (pin: Pin) => {
     setEditingPinId(pin.id);
     setInlineEditText(pin.content);
@@ -1355,7 +1386,10 @@ export default function CommentsSidebar({
                 ))}
             </div>
           )}
-          {(!readOnly || canResolve || canEditPin(pin)) && editingPinId !== pin.id && (
+          {listActionError?.id === pin.id && (
+            <p className="mt-1 text-[11px] text-red-600">{listActionError.message}</p>
+          )}
+          {(!readOnly || canResolve || canEditPin(pin) || canDeletePin(pin) || canRemovePin(pin)) && editingPinId !== pin.id && (
             <div className="mt-2 flex items-center justify-end gap-1.5">
               {(pin.replyCount ?? 0) > 0 && (
                 <span
@@ -1375,6 +1409,29 @@ export default function CommentsSidebar({
                 >
                   <Pencil size={12} />
                 </button>
+              )}
+              {canDeletePin(pin) && (
+                <IconTooltip label="Delete comment">
+                  <button
+                    onClick={e => { e.stopPropagation(); void onDeleteComment?.(pin.id); }}
+                    aria-label="Delete comment"
+                    className="text-[11px] px-2 py-0.5 rounded flex items-center gap-1 bg-gray-100 text-gray-600 hover:bg-red-50 hover:text-red-600 transition-colors"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </IconTooltip>
+              )}
+              {canRemovePin(pin) && (
+                <IconTooltip label="Remove comment">
+                  <button
+                    onClick={e => { e.stopPropagation(); void removePin(pin); }}
+                    disabled={removingPinId === pin.id}
+                    aria-label="Remove comment"
+                    className="text-[11px] px-2 py-0.5 rounded flex items-center gap-1 bg-gray-100 text-gray-600 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </IconTooltip>
               )}
               {(!readOnly || canResolve) && (
                 <button
