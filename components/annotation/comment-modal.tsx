@@ -12,6 +12,8 @@ import { compressImageWithStats } from '@/lib/image-compression';
 import { CompressionInfo } from '@/components/compression-info';
 import { canDeleteAttachment as isAttachmentDeletable } from '@/lib/attachment-permissions';
 import { isCustomerComment } from '@/lib/comment-permissions';
+import { removeOwnCommentConfirm } from '@/lib/comment-retraction';
+import { useConfirm } from '@/components/confirm-dialog';
 import { ATTACHMENT_ACCEPT, isFileAttachment, isVideoAttachment } from '@/lib/attachment-types';
 import { validateAttachments } from '@/lib/comment-attachments';
 import CommentEditor from './comment-editor';
@@ -181,27 +183,30 @@ export default function CommentModal({
 
   // The mirror image of canDeleteExisting: this is for the client's own words,
   // which the team may not delete.
+  // A just-posted comment has no server id until the save lands; hide Remove
+  // until then rather than offering a button that can only fail.
   const canRetractExisting =
     !!existingPin &&
     !isNewPin &&
     !!onRetractComment &&
+    !existingPin.id.startsWith('local_') &&
     isCustomerComment(existingPin) &&
     existingPin.author?.trim().toLowerCase() === currentUser.trim().toLowerCase();
 
-  const [retractArmed, setRetractArmed] = useState(false);
+  const confirm = useConfirm();
   const [isRetracting, setIsRetracting] = useState(false);
   const [retractError, setRetractError] = useState<string | null>(null);
 
+  // Same flow as the team's Delete: one click, then the confirm dialog.
   const handleRetract = async () => {
     if (!existingPin || !onRetractComment) return;
-    if (!retractArmed) { setRetractArmed(true); return; }
+    if (!(await confirm(removeOwnCommentConfirm('comment')))) return;
     setIsRetracting(true);
     setRetractError(null);
     const res = await onRetractComment(existingPin.id);
     setIsRetracting(false);
     if (!res.success) {
       setRetractError(res.error || 'Could not remove that comment.');
-      setRetractArmed(false);
       return;
     }
     onClose();
@@ -550,19 +555,14 @@ export default function CommentModal({
               </IconTooltip>
             )}
             {canRetractExisting && (
-              <IconTooltip label={retractArmed ? 'Click again to remove' : 'Remove my comment'}>
+              <IconTooltip label="Remove comment">
                 <button
                   onClick={handleRetract}
                   disabled={isRetracting}
-                  aria-label="Remove my comment"
-                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                    retractArmed
-                      ? 'bg-red-100 text-red-700 hover:bg-red-200'
-                      : 'text-gray-500 hover:text-red-600 hover:bg-red-50'
-                  } disabled:opacity-60`}
+                  aria-label="Remove comment"
+                  className="p-1 rounded text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
                 >
-                  <Trash2 size={12} />
-                  <span>{isRetracting ? 'Removing…' : retractArmed ? 'Confirm' : 'Remove'}</span>
+                  <Trash2 size={13} />
                 </button>
               </IconTooltip>
             )}

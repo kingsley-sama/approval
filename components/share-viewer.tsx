@@ -600,6 +600,10 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
       status: 'active',
       drawingData: pendingShapes.length > 0 ? pendingShapes : undefined,
       anchor: pendingPinPos.anchor ?? null,
+      // The server tags every share-link comment as customer-written. Say so
+      // up front too, or the team-only Edit button flashes on this pin until
+      // the save returns.
+      authorRole: 'customer',
     };
     setThreads(prev =>
       prev.map((t, i) => i === currentIndex ? { ...t, pins: [...t.pins, optimisticPin] } : t),

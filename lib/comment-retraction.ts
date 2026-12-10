@@ -27,6 +27,23 @@ export const RETRACT_NOT_CUSTOMER =
   'That comment was written by the team and cannot be removed from here.';
 export const RETRACT_NO_ACCESS = 'Access denied to this resource.';
 
+/**
+ * Confirm-dialog copy for a client removing their own comment or reply. Same
+ * dialog the team gets for Delete, worded as "Remove" because it is one.
+ */
+export function removeOwnCommentConfirm(kind: 'comment' | 'reply' = 'comment') {
+  return {
+    title: `Remove your ${kind}?`,
+    description:
+      kind === 'comment'
+        ? 'It will be taken out of this review and the team will no longer see it. You will not be able to bring it back yourself.'
+        : 'It will be taken out of this conversation. You will not be able to bring it back yourself.',
+    confirmText: 'Remove',
+    cancelText: 'Cancel',
+    destructive: true,
+  };
+}
+
 /** Case-insensitive, whitespace-trimmed author match, empty never matching. */
 export function isSameAuthor(stored: string | null | undefined, requester: string): boolean {
   const a = (stored ?? '').trim().toLowerCase();

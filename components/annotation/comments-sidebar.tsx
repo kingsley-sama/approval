@@ -7,6 +7,8 @@ import CommentBody from './comment-body';
 import { createReply, getRepliesForComment, updateReply, deleteReply, type CommentReply } from '@/app/actions/replies';
 import { canDeleteAttachment as isAttachmentDeletable } from '@/lib/attachment-permissions';
 import { isCustomerComment } from '@/lib/comment-permissions';
+import { removeOwnCommentConfirm } from '@/lib/comment-retraction';
+import { useConfirm } from '@/components/confirm-dialog';
 import { ATTACHMENT_ACCEPT, isFileAttachment, isVideoAttachment } from '@/lib/attachment-types';
 import CommentEditor from './comment-editor';
 import { getCurrentUser } from '@/app/actions/comments';
@@ -131,7 +133,7 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
   const bottomRef = useRef<HTMLDivElement>(null);
   const replyFileInputRef = useRef<HTMLInputElement>(null);
   const [retractingId, setRetractingId] = useState<string | null>(null);
-  const [armedRetractId, setArmedRetractId] = useState<string | null>(null);
+  const confirm = useConfirm();
   const [retractError, setRetractError] = useState<string | null>(null);
   const [pendingReplyFiles, setPendingReplyFiles] = useState<{ id: string; file: File; originalSize: number; compressedSize: number; didCompress: boolean }[]>([]);
   const [replyAttachmentError, setReplyAttachmentError] = useState<string | null>(null);
@@ -148,14 +150,14 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
   // only produce failures.
   const canManageReplies = !readOnly;
 
-  /** A client taking back their own comment or reply. Two clicks, no dialog. */
-  const retract = async (id: string, onGone: () => void) => {
+  /** A client taking back their own comment or reply — same confirm dialog as the team's Delete. */
+  const retract = async (id: string, kind: 'comment' | 'reply', onGone: () => void) => {
     if (!onRetractComment) return;
-    if (armedRetractId !== id) { setArmedRetractId(id); setRetractError(null); return; }
+    setRetractError(null);
+    if (!(await confirm(removeOwnCommentConfirm(kind)))) return;
     setRetractingId(id);
     const res = await onRetractComment(id);
     setRetractingId(null);
-    setArmedRetractId(null);
     if (!res.success) { setRetractError(res.error || 'Could not remove that.'); return; }
     setRetractError(null);
     onGone();
@@ -165,6 +167,7 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
     !!onRetractComment &&
     isCustomerComment(c) &&
     !c.id.startsWith('opt_') &&
+    !c.id.startsWith('local_') &&
     (c.user_name ?? c.author ?? '').trim().toLowerCase() ===
       (currentUser ?? currentUserName).trim().toLowerCase();
 
@@ -505,6 +508,18 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
               </button>
             </IconTooltip>
           )}
+          {canRetract({ ...pin, user_name: pin.author }) && (
+            <IconTooltip label="Remove comment">
+              <button
+                onClick={() => retract(pin.id, 'comment', onBack)}
+                disabled={retractingId === pin.id}
+                aria-label="Remove comment"
+                className="h-8 w-8 flex items-center justify-center rounded-md text-muted-foreground hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </IconTooltip>
+          )}
           {canDelete && (
             <IconTooltip label="Delete comment">
               <button
@@ -579,22 +594,6 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                       className="absolute top-2 right-2 p-1 rounded border border-border/60 bg-background/90 shadow-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                     >
                       <Pencil size={11} />
-                    </button>
-                  </IconTooltip>
-                )}
-                {canRetract({ ...pin, user_name: pin.author }) && (
-                  <IconTooltip label={armedRetractId === pin.id ? 'Click again to remove' : 'Remove my comment'}>
-                    <button
-                      onClick={() => retract(pin.id, onBack)}
-                      disabled={retractingId === pin.id}
-                      aria-label="Remove my comment"
-                      className={`absolute top-2 right-10 p-1 rounded border shadow-sm transition-colors disabled:opacity-60 ${
-                        armedRetractId === pin.id
-                          ? 'border-red-300 bg-red-50 text-red-600'
-                          : 'border-border/60 bg-background/90 text-muted-foreground hover:bg-red-50 hover:text-red-600'
-                      }`}
-                    >
-                      <Trash2 size={11} />
                     </button>
                   </IconTooltip>
                 )}
@@ -730,14 +729,12 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                     {canRetract(item) && (
                       <button
                         type="button"
-                        onClick={() => retract(item.id, () => setReplies(prev => prev.filter(r => r.id !== item.id)))}
+                        onClick={() => retract(item.id, 'reply', () => setReplies(prev => prev.filter(r => r.id !== item.id)))}
                         disabled={retractingId === item.id}
-                        title="Remove my reply"
-                        aria-label="Remove my reply"
+                        title="Remove reply"
+                        aria-label="Remove reply"
                         className={`p-0.5 rounded transition-colors disabled:opacity-60 ${
-                          armedRetractId === item.id
-                            ? 'text-red-200 bg-red-600/30'
-                            : mine ? 'text-primary-foreground/70 hover:text-primary-foreground' : 'text-muted-foreground hover:text-red-600'
+                          mine ? 'text-primary-foreground/70 hover:text-primary-foreground' : 'text-muted-foreground hover:text-red-600'
                         }`}
                       >
                         <Trash2 className="h-3 w-3" />
