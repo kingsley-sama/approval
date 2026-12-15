@@ -10,6 +10,7 @@ import ShareViewer from '@/components/share-viewer';
 import PanoramaShareViewer from '@/components/panorama/panorama-share-viewer';
 import TourShareViewer from '@/components/tour/tour-share-viewer';
 import { mapScenesToPlayer } from '@/lib/tours';
+import { loadTourShareComments } from '@/lib/tour-share-comments';
 import { withWebVariants } from '@/lib/tour-variants-server';
 import { getAttachmentsForComments } from '@/app/actions/storage';
 import { getUser } from '@/lib/db/queries';
@@ -66,11 +67,16 @@ export default async function SharePage({ params }: SharePageProps) {
       (hotspotsByScene[h.scene_id] ??= []).push(h);
     }
 
+    const tourComments = await loadTourShareComments(supabase, shareLink!.resourceId);
+
     return (
       <TourShareViewer
         tourName={project.project_name ?? 'Virtual tour'}
         scenes={mapScenesToPlayer(scenes, hotspotsByScene)}
         startSceneId={project.start_scene_id}
+        token={token}
+        canComment={shareLink!.permissions !== 'view'}
+        comments={tourComments}
       />
     );
   }

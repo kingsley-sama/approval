@@ -19,7 +19,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export type CommentTable = 'markup_comments' | 'panorama_comments';
+export type CommentTable = 'markup_comments' | 'panorama_comments' | 'tour_comments';
 
 export const RETRACT_NOT_FOUND = 'That comment no longer exists.';
 export const RETRACT_NOT_YOURS = 'You can only remove a comment you wrote yourself.';

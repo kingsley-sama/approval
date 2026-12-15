@@ -27,6 +27,9 @@ export function isCustomerComment(
   return (comment?.author_role ?? comment?.authorRole) === 'customer';
 }
 
+/** Comment tables that carry an `author_role` column. */
+export type CommentCapableTable = 'markup_comments' | 'panorama_comments' | 'tour_comments';
+
 /**
  * Tag a freshly-inserted row as customer-written. Done as a follow-up update
  * rather than in the insert so commenting keeps working even if the migration
@@ -34,7 +37,7 @@ export function isCustomerComment(
  */
 export async function markCustomerAuthored(
   supabase: SupabaseClient<any, any, any>,
-  table: 'markup_comments' | 'panorama_comments',
+  table: CommentCapableTable,
   id: string,
 ): Promise<void> {
   const { error } = await supabase.from(table).update({ author_role: 'customer' } as any).eq('id', id);
@@ -44,7 +47,7 @@ export async function markCustomerAuthored(
 /** Whether the row with this id is a customer comment (false if the column is missing). */
 export async function fetchIsCustomerComment(
   supabase: SupabaseClient<any, any, any>,
-  table: 'markup_comments' | 'panorama_comments',
+  table: CommentCapableTable,
   id: string,
 ): Promise<boolean> {
   const { data, error } = await supabase.from(table).select('*').eq('id', id).maybeSingle();

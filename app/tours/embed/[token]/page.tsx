@@ -4,6 +4,7 @@ import { supabaseAdmin as supabase } from '@/lib/supabase';
 import TourShareViewer from '@/components/tour/tour-share-viewer';
 import { mapScenesToPlayer } from '@/lib/tours';
 import { withWebVariants } from '@/lib/tour-variants-server';
+import { loadTourShareComments } from '@/lib/tour-share-comments';
 
 interface TourEmbedPageProps {
   params: Promise<{ token: string }>;
@@ -45,12 +46,17 @@ export default async function TourEmbedPage({ params }: TourEmbedPageProps) {
     (hotspotsByScene[h.scene_id] ??= []).push(h);
   }
 
+  const comments = await loadTourShareComments(supabase, shareLink.resourceId);
+
   return (
     <TourShareViewer
       tourName={project.project_name ?? 'Virtual tour'}
       scenes={mapScenesToPlayer(scenes, hotspotsByScene)}
       startSceneId={project.start_scene_id}
       showHeader={false}
+      token={token}
+      canComment={shareLink.permissions !== 'view'}
+      comments={comments}
     />
   );
 }
