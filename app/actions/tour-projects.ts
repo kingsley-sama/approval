@@ -344,6 +344,9 @@ export interface TourSceneRecord {
   initial_hfov: number | null;
   /** Web-optimized JPEG copy (lib/tour-variants.ts); null until generated. */
   web_url?: string | null;
+  /** Where this point sits on the tour's floor plan, in percent; null if unplaced. */
+  plan_x?: number | null;
+  plan_y?: number | null;
 }
 
 export interface TourHotspotRecord {
@@ -365,6 +368,8 @@ export interface TourWorkspaceData {
   hotspotsByScene: Record<string, TourHotspotRecord[]>;
   /** Review pins, keyed by the scene they sit in. Replies are counted, not listed. */
   commentsByScene: Record<string, TourComment[]>;
+  /** Uploaded floor plan for the minimap; null when the tour has none. */
+  floorPlanPath: string | null;
   currentUser: { name: string; role: string };
 }
 
@@ -376,13 +381,13 @@ export async function getTourWorkspaceData(projectId: string): Promise<TourWorks
   const [scenesRes, projectRes] = await Promise.all([
     supabaseAdmin
       .from('tour_scenes')
-      .select('id, name, image_path, image_filename, scene_index, initial_pitch, initial_yaw, initial_hfov')
+      .select('id, name, image_path, image_filename, scene_index, initial_pitch, initial_yaw, initial_hfov, plan_x, plan_y')
       .eq('tour_project_id', projectId)
       .order('scene_index', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: true }),
     supabaseAdmin
       .from('tour_projects')
-      .select('project_name, description, start_scene_id')
+      .select('project_name, description, start_scene_id, floor_plan_path')
       .eq('id', projectId)
       .maybeSingle(),
   ]);
@@ -440,6 +445,7 @@ export async function getTourWorkspaceData(projectId: string): Promise<TourWorks
     scenes,
     hotspotsByScene,
     commentsByScene,
+    floorPlanPath: (projectRes.data as { floor_plan_path?: string | null } | null)?.floor_plan_path ?? null,
     currentUser: { name: user.name || user.email, role: user.role ?? 'member' },
   };
 }

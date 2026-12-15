@@ -6,12 +6,13 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { TruncatedName } from '@/components/ui/truncated-name';
-import { ArrowLeft, Loader2, MessageSquare, Pencil, Upload } from 'lucide-react';
+import { ArrowLeft, Loader2, Map as MapIcon, MessageSquare, Pencil, Upload } from 'lucide-react';
 import ShareLinkManager from '@/components/share-link-manager';
 import TourScenesSidebar, { type TourSidebarScene } from '@/components/tour/tour-scenes-sidebar';
 import TourLinkModal, { type LinkCandidateScene } from '@/components/tour/tour-link-modal';
 // The review surfaces share one sidebar and one composer, so a pin behaves the
 // same whether it sits on an image, a panorama or a point inside a tour.
+import TourPlanModal, { type PlanScene } from '@/components/tour/tour-plan-modal';
 import PanoramaCommentsSidebar from '@/components/panorama/panorama-comments-sidebar';
 import PanoramaCommentModal from '@/components/panorama/panorama-comment-modal';
 import type { TourPlayerComment, TourCommentPlacement } from '@/components/tour/tour-player';
@@ -90,6 +91,8 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
   const [isSavingView, setIsSavingView] = useState(false);
 
   // ── review ────────────────────────────────────────────────────────────────
+  const [floorPlanPath, setFloorPlanPath] = useState(initialData.floorPlanPath);
+  const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [commentsByScene, setCommentsByScene] = useState(initialData.commentsByScene);
   const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   /** Incremented on every explicit pick so re-picking the same pin flies again. */
@@ -201,6 +204,16 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
     [viewScenes, numberedComments],
   );
 
+  const planScenes = useMemo<PlanScene[]>(
+    () => viewScenes.map(s => ({
+      id: s.id,
+      name: tourSceneName(s),
+      planX: s.plan_x ?? null,
+      planY: s.plan_y ?? null,
+    })),
+    [viewScenes],
+  );
+
   const candidateScenes = useMemo<LinkCandidateScene[]>(
     () => viewScenes
       .filter(s => s.id !== currentScene?.id)
@@ -215,6 +228,7 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
       setScenes(data.scenes);
       setHotspotsByScene(data.hotspotsByScene);
       setCommentsByScene(data.commentsByScene);
+      setFloorPlanPath(data.floorPlanPath);
       setStartSceneId(data.startSceneId);
       setCurrentSceneId(prev => (
         data.scenes.some(s => s.id === prev)
@@ -617,6 +631,19 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
               Optimizing scenes {optimizing.done}/{optimizing.total}
             </span>
           )}
+          {canEdit && scenes.length > 0 && (
+            <IconTooltip label="Floor plan">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsPlanModalOpen(true)}
+                className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Plan</span>
+              </Button>
+            </IconTooltip>
+          )}
           <ShareLinkManager
             resourceType="tour_project"
             resourceId={projectId}
@@ -674,6 +701,7 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
               onSelectComment={handleSelectComment}
               canComment={canEdit}
               onSceneChange={setViewingSceneId}
+              floorPlanUrl={floorPlanPath}
             />
           </>
         ) : currentScene ? (
@@ -727,6 +755,15 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
           onSubmit={handleSubmitComment}
         />
       )}
+
+      <TourPlanModal
+        open={isPlanModalOpen}
+        projectId={projectId}
+        planUrl={floorPlanPath}
+        scenes={planScenes}
+        onClose={() => setIsPlanModalOpen(false)}
+        onChanged={refreshWorkspace}
+      />
 
       <TourLinkModal
         open={linkModalOpen}

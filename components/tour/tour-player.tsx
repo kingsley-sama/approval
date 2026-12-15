@@ -8,12 +8,13 @@ import 'pannellum';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Loader2, Maximize2, Minimize2, Minus, MousePointer2, Plus, RotateCw,
+  AlertTriangle, Loader2, Map as MapIcon, Maximize2, Minimize2, Minus, MousePointer2, Plus, RotateCw,
 } from 'lucide-react';
 import {
   panoramaSrc, panoramaRetrySrc, plainPannellumError, buildTourHotspotMarker, MAX_AUTO_RETRIES,
 } from './pannellum-utils';
 import { buildCommentMarker } from '@/lib/pannellum-markers';
+import TourFloorPlan, { type FloorPlanPoint } from './tour-floor-plan';
 import { getOptimizedImageUrl, IMAGE_SIZES } from '@/lib/image-url';
 
 declare global {
@@ -39,6 +40,9 @@ export interface TourPlayerScene {
   initialPitch: number;
   initialYaw: number;
   initialHfov: number;
+  /** Spot on the tour's floor plan, in percent; null when unplaced. */
+  planX?: number | null;
+  planY?: number | null;
   hotspots: TourPlayerHotspot[];
 }
 
@@ -101,6 +105,8 @@ interface TourPlayerProps {
   canComment?: boolean;
   /** Fires once the viewer is standing in a scene, so a parent can follow along. */
   onSceneChange?: (sceneId: string) => void;
+  /** Floor plan image for the minimap; omit and no minimap is offered. */
+  floorPlanUrl?: string | null;
 }
 
 /** Stable empty default — a fresh [] each render would thrash the pin effect. */
@@ -139,6 +145,7 @@ export default function TourPlayer({
   onSelectComment,
   canComment = false,
   onSceneChange,
+  floorPlanUrl = null,
 }: TourPlayerProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +173,7 @@ export default function TourPlayer({
   const [cssFullscreen, setCssFullscreen] = useState(false);
   const isFullscreen = nativeFullscreen || cssFullscreen;
   const [currentHfov, setCurrentHfov] = useState(scenes[0]?.initialHfov ?? 105);
+  const [showPlan, setShowPlan] = useState(false);
   // Reload attempt after a scene fails: rebuilds the viewer at that scene with a
   // cache-busted URL. Scoped to the current `scenes` so new tour data starts fresh.
   const [reload, setReload] = useState<{ scenes: TourPlayerScene[]; sceneId: string; attempt: number } | null>(null);
@@ -594,6 +602,16 @@ export default function TourPlayer({
   const currentScene = scenes.find(s => s.id === currentSceneId) ?? null;
   const currentIndex = currentScene ? scenes.indexOf(currentScene) : -1;
 
+  // Only scenes someone actually placed appear on the plan; the rest stay
+  // reachable from the strip, so a half-placed plan is still useful.
+  const planPoints = useMemo<FloorPlanPoint[]>(
+    () => scenes
+      .filter(s => s.planX != null && s.planY != null)
+      .map(s => ({ id: s.id, name: s.name, x: s.planX as number, y: s.planY as number })),
+    [scenes],
+  );
+  const hasPlan = !!floorPlanUrl && planPoints.length > 0;
+
   if (scenes.length === 0) {
     return (
       <div className="relative flex-1 flex items-center justify-center bg-gray-900 text-white/70 text-sm">
@@ -724,6 +742,19 @@ export default function TourPlayer({
         >
           <RotateCw size={15} />
         </button>
+        {hasPlan && (
+          <button
+            onClick={() => setShowPlan(v => !v)}
+            aria-pressed={showPlan}
+            className={`p-1.5 rounded-md backdrop-blur-sm transition-colors ${
+              showPlan ? 'bg-orange-500 text-white' : 'bg-black/50 text-white hover:bg-black/70'
+            }`}
+            title={showPlan ? 'Hide floor plan' : 'Show floor plan'}
+            aria-label={showPlan ? 'Hide floor plan' : 'Show floor plan'}
+          >
+            <MapIcon size={15} />
+          </button>
+        )}
         {allowFullscreen && (
           <button
             onClick={toggleFullscreen}
@@ -735,6 +766,23 @@ export default function TourPlayer({
           </button>
         )}
       </div>
+
+      {/* Floor-plan minimap, clear of the room strip below it */}
+      {hasPlan && showPlan && floorPlanUrl && (
+        <div
+          className={`absolute right-3 z-20 w-56 overflow-hidden rounded-lg border border-white/15 bg-black/70 shadow-2xl backdrop-blur-sm sm:w-64 ${
+            showSceneStrip && scenes.length > 1 ? 'bottom-32' : 'bottom-3'
+          }`}
+        >
+          <TourFloorPlan
+            planUrl={floorPlanUrl}
+            points={planPoints}
+            currentId={currentSceneId}
+            onSelect={(id) => { void goToScene(id); }}
+            className="max-h-56 bg-white/95"
+          />
+        </div>
+      )}
 
       {/* Bottom: room strip + scene counter */}
       {showSceneStrip && scenes.length > 1 && (

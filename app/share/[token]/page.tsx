@@ -36,7 +36,7 @@ export default async function SharePage({ params }: SharePageProps) {
   if (shareLink!.resourceType === 'tour_project') {
     const { data: project, error: projectError } = await supabase
       .from('tour_projects')
-      .select('id, project_name, start_scene_id')
+      .select('id, project_name, start_scene_id, floor_plan_path')
       .eq('id', shareLink!.resourceId)
       .single();
 
@@ -77,6 +77,7 @@ export default async function SharePage({ params }: SharePageProps) {
         token={token}
         canComment={shareLink!.permissions !== 'view'}
         comments={tourComments}
+        floorPlanUrl={(project as { floor_plan_path?: string | null }).floor_plan_path ?? null}
       />
     );
   }

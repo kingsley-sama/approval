@@ -15,6 +15,9 @@ export interface TourSceneRow {
   initial_hfov: number | null;
   /** Web-optimized copy, when one exists — preferred for display. */
   web_url?: string | null;
+  /** Spot on the tour's floor plan, in percent; null when unplaced. */
+  plan_x?: number | null;
+  plan_y?: number | null;
 }
 
 export interface TourHotspotRow {
@@ -44,6 +47,8 @@ export function mapScenesToPlayer(
     initialPitch: scene.initial_pitch ?? 0,
     initialYaw: scene.initial_yaw ?? 0,
     initialHfov: scene.initial_hfov ?? 110,
+    planX: scene.plan_x ?? null,
+    planY: scene.plan_y ?? null,
     hotspots: (hotspotsByScene[scene.id] ?? [])
       // A hotspot whose target scene was deleted can't be walked — hide it.
       .filter(h => nameById.has(h.target_scene_id))

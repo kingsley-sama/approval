@@ -20,7 +20,7 @@ export default async function TourEmbedPage({ params }: TourEmbedPageProps) {
 
   const { data: project, error: projectError } = await supabase
     .from('tour_projects')
-    .select('id, project_name, start_scene_id')
+    .select('id, project_name, start_scene_id, floor_plan_path')
     .eq('id', shareLink.resourceId)
     .single();
 
@@ -57,6 +57,7 @@ export default async function TourEmbedPage({ params }: TourEmbedPageProps) {
       token={token}
       canComment={shareLink.permissions !== 'view'}
       comments={comments}
+      floorPlanUrl={project.floor_plan_path ?? null}
     />
   );
 }

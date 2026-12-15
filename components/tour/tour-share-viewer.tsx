@@ -45,6 +45,8 @@ interface TourShareViewerProps {
   /** Whether the link's permission allows commenting. */
   canComment?: boolean;
   comments?: TourShareComment[];
+  /** Floor plan for the minimap; omit and no minimap is offered. */
+  floorPlanUrl?: string | null;
 }
 
 const GUEST_NAME_KEY = 'annot8_tour_guest_name';
@@ -62,6 +64,7 @@ export default function TourShareViewer({
   token,
   canComment = false,
   comments = [],
+  floorPlanUrl = null,
 }: TourShareViewerProps) {
   useDocumentTitle(tourName);
 
@@ -268,6 +271,7 @@ export default function TourShareViewer({
           onPlaceComment={setPending}
           onSelectComment={handleSelectComment}
           canComment={commentingEnabled}
+          floorPlanUrl={floorPlanUrl}
         />
 
         {/* The selected pin's text, floating clear of the scene strip. */}
