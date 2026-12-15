@@ -813,6 +813,7 @@ export type Database = {
       }
       tour_projects: {
         Row: {
+          floor_plan_path: string | null
           id: string
           project_name: string
           description: string | null
@@ -823,6 +824,7 @@ export type Database = {
           updated_at: string | null
         }
         Insert: {
+          floor_plan_path?: string | null
           id?: string
           project_name: string
           description?: string | null
@@ -833,6 +835,7 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
+          floor_plan_path?: string | null
           id?: string
           project_name?: string
           description?: string | null
@@ -854,6 +857,8 @@ export type Database = {
       }
       tour_scenes: {
         Row: {
+          plan_x: number | null
+          plan_y: number | null
           id: string
           tour_project_id: string
           name: string | null
@@ -867,6 +872,8 @@ export type Database = {
           updated_at: string | null
         }
         Insert: {
+          plan_x?: number | null
+          plan_y?: number | null
           id?: string
           tour_project_id: string
           name?: string | null
@@ -880,6 +887,8 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
+          plan_x?: number | null
+          plan_y?: number | null
           id?: string
           tour_project_id?: string
           name?: string | null
@@ -950,6 +959,78 @@ export type Database = {
           {
             foreignKeyName: "tour_hotspots_target_scene_id_fkey"
             columns: ["target_scene_id"]
+            isOneToOne: false
+            referencedRelation: "tour_scenes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tour_comments: {
+        Row: {
+          id: string
+          tour_project_id: string
+          scene_id: string | null
+          pin_number: number
+          display_number: number | null
+          content: string
+          user_name: string
+          pitch: number
+          yaw: number
+          hfov: number | null
+          status: string | null
+          type: string | null
+          parent_comment_id: string | null
+          author_role: string | null
+          created_at: string | null
+          updated_at: string | null
+        }
+        Insert: {
+          id: string
+          tour_project_id: string
+          scene_id?: string | null
+          pin_number: number
+          display_number?: number | null
+          content: string
+          user_name: string
+          pitch: number
+          yaw: number
+          hfov?: number | null
+          status?: string | null
+          type?: string | null
+          parent_comment_id?: string | null
+          author_role?: string | null
+          created_at?: string | null
+          updated_at?: string | null
+        }
+        Update: {
+          id?: string
+          tour_project_id?: string
+          scene_id?: string | null
+          pin_number?: number
+          display_number?: number | null
+          content?: string
+          user_name?: string
+          pitch?: number
+          yaw?: number
+          hfov?: number | null
+          status?: string | null
+          type?: string | null
+          parent_comment_id?: string | null
+          author_role?: string | null
+          created_at?: string | null
+          updated_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tour_comments_tour_project_id_fkey"
+            columns: ["tour_project_id"]
+            isOneToOne: false
+            referencedRelation: "tour_projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tour_comments_scene_id_fkey"
+            columns: ["scene_id"]
             isOneToOne: false
             referencedRelation: "tour_scenes"
             referencedColumns: ["id"]

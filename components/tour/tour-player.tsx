@@ -8,11 +8,12 @@ import 'pannellum';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Loader2, Maximize2, Minimize2, Minus, Plus, RotateCw,
+  AlertTriangle, Loader2, Maximize2, Minimize2, Minus, MousePointer2, Plus, RotateCw,
 } from 'lucide-react';
 import {
   panoramaSrc, panoramaRetrySrc, plainPannellumError, buildTourHotspotMarker, MAX_AUTO_RETRIES,
 } from './pannellum-utils';
+import { buildCommentMarker } from '@/lib/pannellum-markers';
 import { getOptimizedImageUrl, IMAGE_SIZES } from '@/lib/image-url';
 
 declare global {
@@ -41,6 +42,31 @@ export interface TourPlayerScene {
   hotspots: TourPlayerHotspot[];
 }
 
+/**
+ * A comment pin inside the tour. `sceneId` is what makes it navigable: opening
+ * one walks to that point and faces the direction the reviewer was facing.
+ */
+export interface TourPlayerComment {
+  id: string;
+  sceneId: string;
+  number: number;
+  pitch: number;
+  yaw: number;
+  /** Zoom the comment was left at; null for older rows. */
+  hfov: number | null;
+  status: 'active' | 'resolved';
+  content: string;
+}
+
+export interface TourCommentPlacement {
+  sceneId: string;
+  pitch: number;
+  yaw: number;
+  hfov: number;
+  /** Viewport point of the click, so the composer can open next to it. */
+  screen: { x: number; y: number };
+}
+
 interface TourPlayerProps {
   tourName: string;
   scenes: TourPlayerScene[];
@@ -51,7 +77,34 @@ interface TourPlayerProps {
   showSceneStrip?: boolean;
   /** Hide the fullscreen button (e.g. when a parent already manages fullscreen). */
   allowFullscreen?: boolean;
+
+  // ── review mode ──────────────────────────────────────────────────────────
+  // Omit all of these for a plain walkthrough (share link with view-only
+  // permission, editor preview): the player then behaves exactly as before.
+  /** Pins to draw, across every scene. Memoize — identity drives re-rendering. */
+  comments?: TourPlayerComment[];
+  /** Pin to highlight and fly to. Changing it navigates the tour. */
+  selectedCommentId?: string | null;
+  /**
+   * Bumped by the parent on every explicit "take me to this comment", so
+   * re-picking the pin you already have selected flies there again. Without it
+   * a reviewer who walked off using the scene strip would click their own
+   * comment and watch nothing happen.
+   */
+  commentFocusNonce?: number;
+  /** Whether clicking the panorama drops a pin. */
+  commentMode?: boolean;
+  onToggleCommentMode?: () => void;
+  onPlaceComment?: (placement: TourCommentPlacement) => void;
+  onSelectComment?: (id: string) => void;
+  /** Gates the toggle and placement; false for read-only viewers. */
+  canComment?: boolean;
+  /** Fires once the viewer is standing in a scene, so a parent can follow along. */
+  onSceneChange?: (sceneId: string) => void;
 }
+
+/** Stable empty default — a fresh [] each render would thrash the pin effect. */
+const NO_COMMENTS: TourPlayerComment[] = [];
 
 /** Crossfade between scenes. */
 const SCENE_FADE_MS = 650;
@@ -77,6 +130,15 @@ export default function TourPlayer({
   showTitle = true,
   showSceneStrip = true,
   allowFullscreen = true,
+  comments = NO_COMMENTS,
+  selectedCommentId = null,
+  commentFocusNonce = 0,
+  commentMode = false,
+  onToggleCommentMode,
+  onPlaceComment,
+  onSelectComment,
+  canComment = false,
+  onSceneChange,
 }: TourPlayerProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +153,9 @@ export default function TourPlayer({
   }, [scenes, startSceneId]);
 
   const [currentSceneId, setCurrentSceneId] = useState<string | null>(firstSceneId);
+  /** Scene whose texture is live and can therefore accept hotspots. Null between
+   *  a 'scenechange' and the matching 'load'. */
+  const [readySceneId, setReadySceneId] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -186,6 +251,30 @@ export default function TourPlayer({
     });
   }, [prefetchScene]);
 
+  // Latest comment-mode values, reachable from DOM listeners that are attached
+  // once per viewer and must not be torn down on every prop change.
+  const commentModeRef = useRef(commentMode);
+  const canCommentRef = useRef(canComment);
+  const onPlaceRef = useRef(onPlaceComment);
+  const onSelectCommentRef = useRef(onSelectComment);
+  const onSceneChangeRef = useRef(onSceneChange);
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const downRef = useRef<{ x: number; y: number } | null>(null);
+  commentModeRef.current = commentMode;
+  canCommentRef.current = canComment;
+  onPlaceRef.current = onPlaceComment;
+  onSelectCommentRef.current = onSelectComment;
+  onSceneChangeRef.current = onSceneChange;
+
+  // Escape leaves the persistent comment mode, as on the panorama surface.
+  useEffect(() => {
+    if (!commentMode || !onToggleCommentMode) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onToggleCommentMode(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [commentMode, onToggleCommentMode]);
+
   // ── navigation ────────────────────────────────────────────────────────────
   const transitioningRef = useRef(false);
   /** hfov to settle to once the scene being entered has loaded. */
@@ -202,6 +291,8 @@ export default function TourPlayer({
     pitch?: number | null,
     yaw?: number | null,
     from?: { pitch: number; yaw: number },
+    /** Settle to this zoom instead of the scene's own entry hfov. */
+    hfovOverride?: number | null,
   ) => {
     const viewer = viewerRef.current;
     if (!viewer || transitioningRef.current || viewer.getScene?.() === targetSceneId) return;
@@ -230,7 +321,7 @@ export default function TourPlayer({
       if (waited) setAwaitingScene(false);
       if (viewerRef.current !== viewer) return; // viewer was rebuilt meanwhile
 
-      const settle = target.initialHfov;
+      const settle = hfovOverride ?? target.initialHfov;
       settleHfovRef.current = from ? settle : null;
       viewer.loadScene(
         targetSceneId,
@@ -254,6 +345,7 @@ export default function TourPlayer({
     setLoadProgress(0);
     setAwaitingScene(false);
     setCurrentSceneId(startId);
+    setReadySceneId(null);
     settleHfovRef.current = null;
     let retryTimer: number | undefined;
 
@@ -320,10 +412,17 @@ export default function TourPlayer({
           try { setCurrentHfov(viewer.getHfov()); } catch { /* noop */ }
         }
         const sceneId = viewer.getScene?.();
-        if (sceneId) preloadFrom(sceneId);
+        if (sceneId) {
+          setReadySceneId(sceneId);
+          onSceneChangeRef.current?.(sceneId);
+          preloadFrom(sceneId);
+        }
       });
       viewer.on('scenechange', (sceneId: string) => {
         setCurrentSceneId(sceneId);
+        // Pannellum tears down the outgoing scene's hotspots itself; hold our
+        // pins back until the incoming scene reports 'load'.
+        setReadySceneId(null);
       });
       viewer.on('error', (msg: string) => {
         window.clearInterval(progressTimer);
@@ -344,13 +443,108 @@ export default function TourPlayer({
       });
     } catch { /* older builds may not expose .on */ }
 
+    // ── click to drop a comment pin ───────────────────────────────────────
+    // Attached to the container rather than passed through Pannellum, which has
+    // no click hook. Navigation markers and existing pins call
+    // stopPropagation(), so clicking one never also places a pin.
+    const el = containerRef.current;
+    const onMouseDown = (e: MouseEvent) => { downRef.current = { x: e.clientX, y: e.clientY }; };
+    const onClick = (e: MouseEvent) => {
+      if (!commentModeRef.current || !canCommentRef.current || !onPlaceRef.current) return;
+      const down = downRef.current;
+      // Ignore drags: only a near-stationary click is a placement, not a pan.
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+      const sceneId: string | undefined = viewer.getScene?.();
+      if (!sceneId) return;
+      try {
+        const coords = viewer.mouseEventToCoords(e); // [pitch, yaw]
+        if (!Array.isArray(coords)) return;
+        let hfov = 0;
+        try { hfov = viewer.getHfov(); } catch { /* not ready — stored as null */ }
+        onPlaceRef.current({
+          sceneId,
+          pitch: coords[0],
+          yaw: coords[1],
+          hfov,
+          screen: { x: e.clientX, y: e.clientY },
+        });
+      } catch {
+        /* mouseEventToCoords throws before the scene is ready */
+      }
+    };
+    el.addEventListener('mousedown', onMouseDown);
+    el.addEventListener('click', onClick);
+
     return () => {
       window.clearInterval(progressTimer);
       window.clearTimeout(retryTimer);
+      el.removeEventListener('mousedown', onMouseDown);
+      el.removeEventListener('click', onClick);
       try { viewer.destroy(); } catch { /* noop */ }
       viewerRef.current = null;
     };
   }, [scenes, startId, attempt, goToScene, preloadFrom]);
+
+  // ── comment pins ──────────────────────────────────────────────────────────
+  // Only the standing scene's pins exist at any moment: Pannellum scopes
+  // hotspots to the loaded scene, and a tour of twenty rooms would otherwise
+  // carry every pin's DOM around with it.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !readySceneId) return;
+
+    const added: string[] = [];
+    for (const c of comments) {
+      if (c.sceneId !== readySceneId) continue;
+      // Namespaced so a pin id can never collide with a navigation hotspot's.
+      const hotspotId = `comment-${c.id}`;
+      try {
+        viewer.addHotSpot({
+          id: hotspotId,
+          pitch: c.pitch,
+          yaw: c.yaw,
+          cssClass: 'pano-hotspot-wrap',
+          createTooltipFunc: buildCommentMarker,
+          createTooltipArgs: {
+            number: c.number,
+            status: c.status,
+            selected: c.id === selectedCommentId,
+            content: c.content,
+            onClick: () => onSelectCommentRef.current?.(c.id),
+          },
+        });
+        added.push(hotspotId);
+      } catch (err) {
+        console.warn('Failed to add tour comment pin', c.id, err);
+      }
+    }
+    return () => {
+      for (const id of added) {
+        try { viewer.removeHotSpot(id); } catch { /* scene already torn down */ }
+      }
+    };
+  }, [comments, selectedCommentId, readySceneId]);
+
+  // ── flying to a comment ───────────────────────────────────────────────────
+  // Selecting a pin in the sidebar walks to its point and restores the view it
+  // was written from — the whole reason `scene_id` and `hfov` are stored.
+  // Deliberately keyed on the selection and the nonce only: `comments` is read
+  // through a ref so that editing or resolving a pin does not yank the camera.
+  useEffect(() => {
+    if (!selectedCommentId) return;
+
+    const viewer = viewerRef.current;
+    const target = commentsRef.current.find(c => c.id === selectedCommentId);
+    if (!viewer || !target) return;
+
+    if (viewer.getScene?.() === target.sceneId) {
+      try {
+        viewer.lookAt(target.pitch, target.yaw, target.hfov ?? viewer.getHfov(), 600);
+      } catch { /* scene not ready */ }
+    } else {
+      void goToScene(target.sceneId, target.pitch, target.yaw, undefined, target.hfov);
+    }
+  }, [selectedCommentId, commentFocusNonce, goToScene]);
 
   const retryFailedScene = () => {
     if (!startId) return;
@@ -413,7 +607,10 @@ export default function TourPlayer({
       ref={wrapRef}
       className={`bg-black ${cssFullscreen ? 'fixed inset-0 z-[100]' : 'relative flex-1 h-full'}`}
     >
-      <div ref={containerRef} className="absolute inset-0" />
+      <div
+        ref={containerRef}
+        className={`absolute inset-0 ${commentMode && canComment ? 'cursor-crosshair' : ''}`}
+      />
 
       {/* Next room still downloading after a hotspot click */}
       {awaitingScene && isLoaded && !loadError && (
@@ -464,16 +661,37 @@ export default function TourPlayer({
         </div>
       )}
 
-      {/* Top-left: tour + scene name */}
-      {showTitle && (
-        <div className="absolute top-3 left-3 z-20 flex items-center gap-2 max-w-[70%]">
-          <span className="px-2.5 py-1 rounded-md bg-black/50 text-white text-xs font-semibold backdrop-blur-sm truncate">
-            {tourName}
-          </span>
-          {currentScene && (
-            <span className="px-2.5 py-1 rounded-md bg-black/40 text-white/80 text-xs backdrop-blur-sm truncate">
-              {currentScene.name}
-            </span>
+      {/* Top-left: tour + scene name, and the comment-mode toggle */}
+      {(showTitle || (canComment && onToggleCommentMode)) && (
+        <div className="absolute top-3 left-3 z-20 flex items-center gap-2 max-w-[80%]">
+          {showTitle && (
+            <>
+              <span className="px-2.5 py-1 rounded-md bg-black/50 text-white text-xs font-semibold backdrop-blur-sm truncate">
+                {tourName}
+              </span>
+              {currentScene && (
+                <span className="px-2.5 py-1 rounded-md bg-black/40 text-white/80 text-xs backdrop-blur-sm truncate">
+                  {currentScene.name}
+                </span>
+              )}
+            </>
+          )}
+          {canComment && onToggleCommentMode && (
+            <button
+              onClick={onToggleCommentMode}
+              aria-pressed={commentMode}
+              className={`flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium backdrop-blur-sm transition-colors ${
+                commentMode
+                  ? 'bg-orange-500 text-white ring-2 ring-orange-300/70'
+                  : 'bg-black/50 text-white hover:bg-black/70'
+              }`}
+              title={commentMode
+                ? 'Comment mode is ON — click anywhere in the tour to drop a comment. Click here or press Esc to stop.'
+                : 'Turn on comment mode'}
+            >
+              {commentMode ? <MousePointer2 size={13} /> : <Plus size={13} />}
+              {commentMode ? 'Comment mode: ON' : 'Add comment'}
+            </button>
           )}
         </div>
       )}

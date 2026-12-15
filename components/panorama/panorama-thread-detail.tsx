@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Trash2, Pencil, Smile, Send } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
-import { getPanoramaReplies, createPanoramaReply, type PanoramaComment } from '@/app/actions/panorama-comments';
+import { getPanoramaReplies, createPanoramaReply } from '@/app/actions/panorama-comments';
+import type { LoadReplies, SendReply, ThreadReply } from '@/lib/comment-thread';
 import CommentBody from '@/components/annotation/comment-body';
 import { isCustomerComment } from '@/lib/comment-permissions';
 
@@ -35,6 +36,10 @@ interface PanoramaThreadDetailProps {
   onResolve: (id: string) => void;
   onEditComment: (id: string, text: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteComment: (id: string) => void;
+  /** Where replies come from. Defaults to the panorama table; the virtual-tour
+   *  review passes the tour equivalents so this panel serves both surfaces. */
+  loadReplies?: LoadReplies;
+  sendReply?: SendReply;
 }
 
 function getInitials(name: string) {
@@ -43,8 +48,10 @@ function getInitials(name: string) {
 
 export default function PanoramaThreadDetail({
   pin, projectId, currentUser, userRole, onBack, onResolve, onEditComment, onDeleteComment,
+  loadReplies = getPanoramaReplies,
+  sendReply = createPanoramaReply,
 }: PanoramaThreadDetailProps) {
-  const [replies, setReplies] = useState<PanoramaComment[]>([]);
+  const [replies, setReplies] = useState<ThreadReply[]>([]);
   const [isLoadingReplies, setIsLoadingReplies] = useState(true);
   const [reply, setReply] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -63,11 +70,11 @@ export default function PanoramaThreadDetail({
   useEffect(() => {
     let cancelled = false;
     setIsLoadingReplies(true);
-    getPanoramaReplies(pin.id).then(data => {
+    loadReplies(pin.id).then(data => {
       if (!cancelled) { setReplies(data); setIsLoadingReplies(false); }
     });
     return () => { cancelled = true; };
-  }, [pin.id]);
+  }, [pin.id, loadReplies]);
 
   useEffect(() => {
     setIsEditing(false);
@@ -95,10 +102,10 @@ export default function PanoramaThreadDetail({
     const trimmed = reply.trim();
     if (!trimmed || isSending) return;
     setIsSending(true);
-    const result = await createPanoramaReply(pin.id, trimmed, currentUser, projectId);
+    const result = await sendReply(pin.id, trimmed, currentUser, projectId);
     if (result.success) {
       setReply('');
-      setReplies(await getPanoramaReplies(pin.id));
+      setReplies(await loadReplies(pin.id));
     }
     setIsSending(false);
   };

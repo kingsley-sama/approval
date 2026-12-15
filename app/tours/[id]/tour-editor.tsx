@@ -6,10 +6,15 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { TruncatedName } from '@/components/ui/truncated-name';
-import { ArrowLeft, Eye, Loader2, Pencil, Upload } from 'lucide-react';
+import { ArrowLeft, Loader2, MessageSquare, Pencil, Upload } from 'lucide-react';
 import ShareLinkManager from '@/components/share-link-manager';
 import TourScenesSidebar, { type TourSidebarScene } from '@/components/tour/tour-scenes-sidebar';
 import TourLinkModal, { type LinkCandidateScene } from '@/components/tour/tour-link-modal';
+// The review surfaces share one sidebar and one composer, so a pin behaves the
+// same whether it sits on an image, a panorama or a point inside a tour.
+import PanoramaCommentsSidebar from '@/components/panorama/panorama-comments-sidebar';
+import PanoramaCommentModal from '@/components/panorama/panorama-comment-modal';
+import type { TourPlayerComment, TourCommentPlacement } from '@/components/tour/tour-player';
 import { Button } from '@/components/ui/button';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { useToast } from '@/hooks/use-toast';
@@ -33,6 +38,15 @@ import {
   deleteTourHotspot,
   updateTourHotspot,
 } from '@/app/actions/tour-hotspots';
+import {
+  createTourComment,
+  createTourReply,
+  deleteTourComment,
+  getTourReplies,
+  resolveTourComment,
+  updateTourComment,
+  type TourComment,
+} from '@/app/actions/tour-comments';
 
 // Pannellum touches `window` at module scope — load the viewers browser-side only.
 const viewerLoading = () => (
@@ -68,14 +82,27 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
   const [currentSceneId, setCurrentSceneId] = useState<string>(
     initialData.startSceneId ?? initialData.scenes[0]?.id ?? ''
   );
-  const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const [mode, setMode] = useState<'edit' | 'review'>('edit');
   const [linkMode, setLinkMode] = useState(false);
   const [pendingCoords, setPendingCoords] = useState<{ pitch: number; yaw: number } | null>(null);
   const [editingHotspot, setEditingHotspot] = useState<TourHotspotRecord | null>(null);
   const [isSavingLink, setIsSavingLink] = useState(false);
   const [isSavingView, setIsSavingView] = useState(false);
 
-  const canEdit = (initialData.currentUser.role || 'member') !== 'guest';
+  // ── review ────────────────────────────────────────────────────────────────
+  const [commentsByScene, setCommentsByScene] = useState(initialData.commentsByScene);
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
+  /** Incremented on every explicit pick so re-picking the same pin flies again. */
+  const [commentFocusNonce, setCommentFocusNonce] = useState(0);
+  const [commentMode, setCommentMode] = useState(false);
+  const [pendingPlacement, setPendingPlacement] = useState<TourCommentPlacement | null>(null);
+  const [commentTab, setCommentTab] = useState<'active' | 'resolved'>('active');
+  /** Scene the player is standing in; only meaningful in review mode. */
+  const [viewingSceneId, setViewingSceneId] = useState<string | null>(initialData.startSceneId);
+
+  const currentUserName = initialData.currentUser.name || 'Anonymous';
+  const currentUserRole = initialData.currentUser.role || 'member';
+  const canEdit = currentUserRole !== 'guest';
 
   // Variants made this session, layered over `scenes` (which mirrors the server).
   const [webOverrides, setWebOverrides] = useState<Record<string, string>>({});
@@ -120,6 +147,60 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
     [viewScenes, hotspotsByScene, startSceneId],
   );
 
+  /**
+   * Pin numbers run across the whole tour, in walking order, and are recomputed
+   * here so the list a reviewer reads is always 1..N with no gaps left by a
+   * deletion — the same treatment image revisions and panoramas get.
+   */
+  const numberedComments = useMemo(() => {
+    let counter = 0;
+    const out: (TourComment & { number: number })[] = [];
+    for (const scene of viewScenes) {
+      for (const c of commentsByScene[scene.id] ?? []) {
+        out.push({ ...c, number: ++counter });
+      }
+    }
+    return out;
+  }, [viewScenes, commentsByScene]);
+
+  const playerComments = useMemo<TourPlayerComment[]>(
+    () => numberedComments
+      .filter(c => (commentTab === 'resolved' ? c.status === 'resolved' : c.status !== 'resolved'))
+      .map(c => ({
+        id: c.id,
+        sceneId: c.scene_id as string,
+        number: c.number,
+        pitch: c.pitch,
+        yaw: c.yaw,
+        hfov: c.hfov,
+        status: c.status === 'resolved' ? 'resolved' as const : 'active' as const,
+        content: c.content,
+      })),
+    [numberedComments, commentTab],
+  );
+
+  // The shared sidebar groups pins by "image"; for a tour that grouping is the
+  // scene, which is exactly how a reviewer thinks about it ("the kitchen").
+  const commentGroups = useMemo(
+    () => viewScenes.map(scene => ({
+      id: scene.id,
+      name: tourSceneName(scene),
+      pins: numberedComments
+        .filter(c => c.scene_id === scene.id)
+        .map(c => ({
+          id: c.id,
+          number: c.number,
+          content: c.content,
+          author: c.user_name,
+          status: c.status === 'resolved' ? 'resolved' as const : 'active' as const,
+          timestamp: c.created_at ? new Date(c.created_at).toLocaleDateString() : '',
+          replyCount: c.reply_count ?? 0,
+          authorRole: c.author_role ?? null,
+        })),
+    })),
+    [viewScenes, numberedComments],
+  );
+
   const candidateScenes = useMemo<LinkCandidateScene[]>(
     () => viewScenes
       .filter(s => s.id !== currentScene?.id)
@@ -133,6 +214,7 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
       if (data.projectName) setProjectName(data.projectName);
       setScenes(data.scenes);
       setHotspotsByScene(data.hotspotsByScene);
+      setCommentsByScene(data.commentsByScene);
       setStartSceneId(data.startSceneId);
       setCurrentSceneId(prev => (
         data.scenes.some(s => s.id === prev)
@@ -357,10 +439,122 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
     }
   };
 
-  const switchMode = (next: 'edit' | 'preview') => {
+  // ── review: comments ──────────────────────────────────────────────────────
+
+  const handleToggleCommentMode = useCallback(() => {
+    setCommentMode(v => !v);
+    setPendingPlacement(null);
+    setSelectedCommentId(null);
+  }, []);
+
+  const handlePlaceComment = useCallback((placement: TourCommentPlacement) => {
+    setSelectedCommentId(null);
+    setPendingPlacement(placement);
+  }, []);
+
+  const handleSelectComment = useCallback((id: string) => {
+    // An empty id is the thread panel's "back" button clearing the selection.
+    setSelectedCommentId(id || null);
+    if (id) setCommentFocusNonce(n => n + 1);
+    setPendingPlacement(null);
+  }, []);
+
+  const handleSubmitComment = async (text: string) => {
+    const placement = pendingPlacement;
+    if (!placement) return;
+    // Comment mode stays on so several points can be marked in a row; only the
+    // composer closes.
+    setPendingPlacement(null);
+
+    const result = await createTourComment(
+      projectId,
+      placement.sceneId,
+      text,
+      currentUserName,
+      placement.pitch,
+      placement.yaw,
+      placement.hfov || undefined,
+    );
+    if (!result.success || !result.comment) {
+      toast({ title: 'Failed to add comment', description: result.error ?? 'Please try again.', variant: 'destructive' });
+      return;
+    }
+    const created = result.comment;
+    setCommentsByScene(prev => ({
+      ...prev,
+      [placement.sceneId]: [...(prev[placement.sceneId] ?? []), created],
+    }));
+    setSelectedCommentId(created.id);
+  };
+
+  /** Apply a change to one comment wherever it sits, leaving the rest alone. */
+  const patchComment = (id: string, change: (c: TourComment) => TourComment) =>
+    setCommentsByScene(prev => {
+      const next: Record<string, TourComment[]> = {};
+      for (const [sceneId, list] of Object.entries(prev)) {
+        next[sceneId] = list.map(c => (c.id === id ? change(c) : c));
+      }
+      return next;
+    });
+
+  const handleResolveComment = async (id: string) => {
+    const flip = (c: TourComment): TourComment => ({
+      ...c,
+      status: c.status === 'resolved' ? 'active' : 'resolved',
+    });
+    patchComment(id, flip);
+    const result = await resolveTourComment(id);
+    if (!result.success) {
+      patchComment(id, flip); // toggle back
+      toast({ title: 'Failed to update status', description: result.error ?? 'Please try again.', variant: 'destructive' });
+    }
+  };
+
+  const handleEditComment = async (id: string, text: string) => {
+    let previous = '';
+    patchComment(id, c => { previous = c.content; return { ...c, content: text }; });
+    const result = await updateTourComment(id, text);
+    if (!result.success) {
+      patchComment(id, c => ({ ...c, content: previous }));
+      toast({ title: 'Failed to update comment', description: result.error ?? 'Please try again.', variant: 'destructive' });
+    }
+    return result;
+  };
+
+  const handleDeleteComment = async (id: string) => {
+    const ok = await confirm({
+      title: 'Delete this comment?',
+      description: 'Its replies will be removed too. This cannot be undone.',
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    const snapshot = commentsByScene;
+    setCommentsByScene(prev => {
+      const next: Record<string, TourComment[]> = {};
+      for (const [sceneId, list] of Object.entries(prev)) {
+        next[sceneId] = list.filter(c => c.id !== id);
+      }
+      return next;
+    });
+    setSelectedCommentId(null);
+
+    const result = await deleteTourComment(id);
+    if (!result.success) {
+      setCommentsByScene(snapshot);
+      toast({ title: 'Failed to delete comment', description: result.error ?? 'Please try again.', variant: 'destructive' });
+    }
+  };
+
+  const switchMode = (next: 'edit' | 'review') => {
     setMode(next);
     setLinkMode(false);
     closeLinkModal();
+    setCommentMode(false);
+    setSelectedCommentId(null);
+    setPendingPlacement(null);
   };
 
   const linkModalOpen = !!pendingCoords || !!editingHotspot;
@@ -403,13 +597,13 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
             Edit
           </button>
           <button
-            onClick={() => switchMode('preview')}
+            onClick={() => switchMode('review')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              mode === 'preview' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              mode === 'review' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Eye size={12} />
-            Preview
+            <MessageSquare size={12} />
+            Review
           </button>
         </div>
 
@@ -449,12 +643,39 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
               </p>
             </div>
           </div>
-        ) : mode === 'preview' ? (
-          <TourPlayer
-            tourName={projectName}
-            scenes={playerScenes}
-            startSceneId={startSceneId}
-          />
+        ) : mode === 'review' ? (
+          <>
+            <PanoramaCommentsSidebar
+              images={commentGroups}
+              currentImageId={viewingSceneId ?? ''}
+              selectedPinId={selectedCommentId}
+              onSelectPin={handleSelectComment}
+              onResolve={handleResolveComment}
+              onTabChange={setCommentTab}
+              currentUser={currentUserName}
+              userRole={currentUserRole}
+              projectId={projectId}
+              onEditComment={handleEditComment}
+              onDeleteComment={handleDeleteComment}
+              loadReplies={getTourReplies}
+              sendReply={createTourReply}
+              emptyHint={'No comments yet. Click \u201cAdd comment\u201d, then click anywhere in the tour.'}
+            />
+            <TourPlayer
+              tourName={projectName}
+              scenes={playerScenes}
+              startSceneId={startSceneId}
+              comments={playerComments}
+              selectedCommentId={selectedCommentId}
+              commentFocusNonce={commentFocusNonce}
+              commentMode={commentMode}
+              onToggleCommentMode={handleToggleCommentMode}
+              onPlaceComment={handlePlaceComment}
+              onSelectComment={handleSelectComment}
+              canComment={canEdit}
+              onSceneChange={setViewingSceneId}
+            />
+          </>
         ) : currentScene ? (
           <TourEditorViewer
             scene={{
@@ -492,6 +713,20 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
           />
         )}
       </div>
+
+      {/* Floating composer for a brand-new pin; existing comments open in the
+          sidebar's slide-in thread, exactly as on the other review surfaces. */}
+      {pendingPlacement && (
+        <PanoramaCommentModal
+          position={pendingPlacement.screen}
+          isNew
+          currentUser={currentUserName}
+          userRole={currentUserRole}
+          projectId={projectId}
+          onClose={() => setPendingPlacement(null)}
+          onSubmit={handleSubmitComment}
+        />
+      )}
 
       <TourLinkModal
         open={linkModalOpen}

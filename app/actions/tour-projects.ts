@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase';
 import { withWebVariants } from '@/lib/tour-variants-server';
 import { getUser } from '@/lib/db/queries';
 import { requireAdmin, requireUser } from '@/lib/auth/require-user';
+import type { TourComment } from './tour-comments';
 import { CreateProjectSchema, RenameProjectSchema } from '@/lib/validation/schemas';
 import { revalidatePath, unstable_noStore as noStore } from 'next/cache';
 
@@ -362,6 +363,8 @@ export interface TourWorkspaceData {
   startSceneId: string | null;
   scenes: TourSceneRecord[];
   hotspotsByScene: Record<string, TourHotspotRecord[]>;
+  /** Review pins, keyed by the scene they sit in. Replies are counted, not listed. */
+  commentsByScene: Record<string, TourComment[]>;
   currentUser: { name: string; role: string };
 }
 
@@ -405,12 +408,38 @@ export async function getTourWorkspaceData(projectId: string): Promise<TourWorks
     }
   }
 
+  // Comments are fetched for the whole tour at once rather than per scene: the
+  // reviewer's sidebar lists every point, and the numbering runs tour-wide.
+  const commentsByScene: Record<string, TourComment[]> = {};
+  const { data: commentRows, error: commentsError } = await supabaseAdmin
+    .from('tour_comments')
+    .select('*')
+    .eq('tour_project_id', projectId)
+    .neq('status', 'deleted')
+    .order('created_at', { ascending: true });
+
+  if (commentsError) {
+    console.error('Error fetching tour comments:', commentsError);
+  }
+  const rows = (commentRows ?? []) as TourComment[];
+  const replyCounts = new Map<string, number>();
+  for (const r of rows) {
+    if (r.type === 'reply' && r.parent_comment_id) {
+      replyCounts.set(r.parent_comment_id, (replyCounts.get(r.parent_comment_id) ?? 0) + 1);
+    }
+  }
+  for (const r of rows) {
+    if (r.type === 'reply' || !r.scene_id) continue;
+    (commentsByScene[r.scene_id] ??= []).push({ ...r, reply_count: replyCounts.get(r.id) ?? 0 });
+  }
+
   return {
     projectName: projectRes.data?.project_name ?? null,
     description: projectRes.data?.description ?? null,
     startSceneId: projectRes.data?.start_scene_id ?? null,
     scenes,
     hotspotsByScene,
+    commentsByScene,
     currentUser: { name: user.name || user.email, role: user.role ?? 'member' },
   };
 }

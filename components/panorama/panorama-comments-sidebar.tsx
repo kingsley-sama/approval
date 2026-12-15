@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, MessageSquare, Trash2 } from 'lucide-react';
 import PanoramaThreadDetail from './panorama-thread-detail';
+import type { LoadReplies, SendReply } from '@/lib/comment-thread';
 import CommentBody from '@/components/annotation/comment-body';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { isCustomerComment } from '@/lib/comment-permissions';
@@ -37,6 +38,11 @@ interface PanoramaCommentsSidebarProps {
   projectId: string;
   onEditComment: (id: string, text: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteComment: (id: string) => void;
+  /** Replies data layer, forwarded to the thread panel. Defaults to panoramas. */
+  loadReplies?: LoadReplies;
+  sendReply?: SendReply;
+  /** What to tell the reviewer when there is nothing here yet. */
+  emptyHint?: string;
 }
 
 export default function PanoramaCommentsSidebar({
@@ -51,6 +57,9 @@ export default function PanoramaCommentsSidebar({
   projectId,
   onEditComment,
   onDeleteComment,
+  loadReplies,
+  sendReply,
+  emptyHint = 'No comments yet. Click “Add comment”, then click the panorama.',
 }: PanoramaCommentsSidebarProps) {
   const [activeTab, setActiveTab] = useState<'active' | 'resolved'>('active');
   const [expandedImages, setExpandedImages] = useState<string[]>(currentImageId ? [currentImageId] : []);
@@ -223,9 +232,7 @@ export default function PanoramaCommentsSidebar({
             <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 p-6 text-center">
               <MessageSquare size={26} className="opacity-40" />
               <p className="text-sm">
-                {activeTab === 'resolved'
-                  ? 'No resolved comments.'
-                  : 'No comments yet. Click “Add comment”, then click the panorama.'}
+                {activeTab === 'resolved' ? 'No resolved comments.' : emptyHint}
               </p>
             </div>
           ) : (
@@ -278,6 +285,8 @@ export default function PanoramaCommentsSidebar({
             onResolve={onResolve}
             onEditComment={onEditComment}
             onDeleteComment={(id) => { onDeleteComment(id); setOpenThreadPin(null); }}
+            loadReplies={loadReplies}
+            sendReply={sendReply}
           />
         )}
       </div>

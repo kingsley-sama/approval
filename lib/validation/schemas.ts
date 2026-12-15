@@ -89,6 +89,28 @@ export const CreatePanoramaReplySchema = z.object({
   userName: z.string().min(1).max(200),
 });
 
+export const CreateTourCommentSchema = z.object({
+  sceneId: z.string().uuid(),
+  content: z.string().min(1).max(COMMENT_MAX_LENGTH),
+  userName: z.string().min(1).max(200),
+  pitch: z.number().min(-90).max(90),
+  yaw: z.number().min(-180).max(180),
+  // The zoom the reviewer had. Optional so an older client can still post.
+  hfov: z.number().min(10).max(150).optional(),
+});
+
+export const UpdateTourCommentPositionSchema = z.object({
+  commentId: z.string().min(1),
+  pitch: z.number().min(-90).max(90),
+  yaw: z.number().min(-180).max(180),
+});
+
+export const CreateTourReplySchema = z.object({
+  parentCommentId: z.string().min(1),
+  content: z.string().min(1).max(COMMENT_MAX_LENGTH),
+  userName: z.string().min(1).max(200),
+});
+
 export const RegisterPanoramaImageSchema = z.object({
   projectId: z.string().uuid(),
   fileName: z.string().min(1).max(255),

@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { X, Check, RotateCcw, Trash2, Pencil, CornerDownRight, Send } from 'lucide-react';
-import { getPanoramaReplies, type PanoramaComment } from '@/app/actions/panorama-comments';
+import { getPanoramaReplies } from '@/app/actions/panorama-comments';
+import type { LoadReplies, ThreadReply } from '@/lib/comment-thread';
 import CommentBody from '@/components/annotation/comment-body';
 import { isCustomerComment } from '@/lib/comment-permissions';
 
@@ -32,6 +33,8 @@ interface PanoramaCommentModalProps {
   onEdit?: (id: string, text: string) => Promise<{ success: boolean; error?: string }>;
   onDelete?: (id: string) => void;
   onReply?: (id: string, text: string) => Promise<{ success: boolean; error?: string }>;
+  /** Only used when showing an existing pin. Defaults to the panorama table. */
+  fetchReplies?: LoadReplies;
 }
 
 const WIDTH = 320;
@@ -49,12 +52,13 @@ export default function PanoramaCommentModal({
   onEdit,
   onDelete,
   onReply,
+  fetchReplies = getPanoramaReplies,
 }: PanoramaCommentModalProps) {
   const [text, setText] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(existingPin?.content ?? '');
   const [replyText, setReplyText] = useState('');
-  const [replies, setReplies] = useState<PanoramaComment[]>([]);
+  const [replies, setReplies] = useState<ThreadReply[]>([]);
   const [showReplies, setShowReplies] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -82,7 +86,7 @@ export default function PanoramaCommentModal({
   const loadReplies = async () => {
     if (!existingPin) return;
     setShowReplies(true);
-    const r = await getPanoramaReplies(existingPin.id);
+    const r = await fetchReplies(existingPin.id);
     setReplies(r);
   };
 
