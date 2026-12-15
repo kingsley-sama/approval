@@ -272,6 +272,37 @@ export async function getAttachmentSignedUrl(
 }
 
 /**
+ * Drops attachments whose file is no longer in storage.
+ *
+ * Signing a missing object fails, which used to leave `signedUrl` as ''. An
+ * empty string in an <img src> or <a href> is not harmless: the browser
+ * resolves it against the current document and re-requests the *page* as if it
+ * were an image, which React warns about explicitly. On a workspace page that
+ * means the whole protected route is fetched again, through middleware, once
+ * per broken attachment.
+ *
+ * A row can outlive its file — storage and the table are not transactional —
+ * so this has to be handled rather than assumed away. The row is left alone;
+ * it simply stops being rendered, and the orphan is logged so it can be
+ * reconciled.
+ */
+function dropUnsignable<T extends { signedUrl: string; storage_path: string; original_filename: string }>(
+  rows: T[],
+): T[] {
+  const usable = rows.filter(a => !!a.signedUrl);
+  if (usable.length !== rows.length) {
+    for (const a of rows) {
+      if (!a.signedUrl) {
+        console.warn(
+          `[attachments] file missing from storage, hiding it: ${a.original_filename} (${a.storage_path})`,
+        );
+      }
+    }
+  }
+  return usable;
+}
+
+/**
  * Fetches all attachments for a comment, each with a fresh signed URL.
  */
 export async function getCommentAttachments(
@@ -288,12 +319,13 @@ export async function getCommentAttachments(
 
     if (error) return { success: false, error: error.message };
 
-    const attachments = await Promise.all(
+    const signed = await Promise.all(
       (data as AttachmentRecord[]).map(async (a) => {
         const { url } = await getAttachmentSignedUrl(a.storage_path);
         return { ...a, signedUrl: url || '' };
       }),
     );
+    const attachments = dropUnsignable(signed);
 
     return { success: true, attachments };
   } catch (err: any) {
@@ -329,7 +361,7 @@ export async function getAttachmentsForComments(
     );
 
     const map: Record<string, (AttachmentRecord & { signedUrl: string })[]> = {};
-    for (const a of withUrls) {
+    for (const a of dropUnsignable(withUrls)) {
       (map[a.comment_id] ??= []).push(a);
     }
     return map;
