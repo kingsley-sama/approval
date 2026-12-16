@@ -13,6 +13,7 @@ import {
 import {
   panoramaSrc, panoramaRetrySrc, plainPannellumError, buildTourHotspotMarker, MAX_AUTO_RETRIES,
 } from './pannellum-utils';
+import { useViewerSceneGate } from '@/lib/pannellum-ready';
 
 declare global {
   interface Window {
@@ -67,7 +68,10 @@ export default function TourEditorViewer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
+  // Readiness is tracked per viewer instance, not as a boolean: a plain flag
+  // lets markers be written to a viewer that has no scene yet. See the hook.
+  const { ready, canAddHotspots, nextGeneration, markLive } = useViewerSceneGate();
+  const isLoaded = ready !== null;
   const [loadProgress, setLoadProgress] = useState(0);
   const [currentHfov, setCurrentHfov] = useState(scene.initialHfov || 110);
   // Reload attempt for the current image; scoped by key so a new scene starts at 0.
@@ -97,9 +101,11 @@ export default function TourEditorViewer({
     if (!containerRef.current || !scene.url || typeof window === 'undefined' || !window.pannellum) return;
 
     setLoadError(null);
-    setIsLoaded(false);
     setLoadProgress(0);
     setCurrentHfov(scene.initialHfov || 110);
+    // Claim this rebuild's generation before any other effect in this commit
+    // can reach the half-built viewer.
+    const generation = nextGeneration();
 
     const progressTimer = window.setInterval(() => {
       setLoadProgress((prev) => (prev < 90 ? prev + Math.max(4, Math.floor(Math.random() * 8)) : prev));
@@ -127,7 +133,7 @@ export default function TourEditorViewer({
       viewer.on('load', () => {
         window.clearInterval(progressTimer);
         setLoadProgress(100);
-        setIsLoaded(true);
+        markLive(generation);
       });
       viewer.on('error', (msg: string) => {
         window.clearInterval(progressTimer);
@@ -178,7 +184,7 @@ export default function TourEditorViewer({
   // Sync hotspot markers whenever links or the selection change, or after load.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || !isLoaded) return;
+    if (!viewer || !canAddHotspots()) return;
 
     const added: string[] = [];
     for (const h of hotspots) {
@@ -205,7 +211,7 @@ export default function TourEditorViewer({
         try { viewer.removeHotSpot(id); } catch { /* noop */ }
       }
     };
-  }, [hotspots, selectedHotspotId, isLoaded]);
+  }, [hotspots, selectedHotspotId, canAddHotspots]);
 
   const applyZoom = (nextHfov: number) => {
     const viewer = viewerRef.current;

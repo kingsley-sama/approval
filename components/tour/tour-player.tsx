@@ -14,6 +14,7 @@ import {
   panoramaSrc, panoramaRetrySrc, plainPannellumError, buildTourHotspotMarker, MAX_AUTO_RETRIES,
 } from './pannellum-utils';
 import { buildCommentMarker } from '@/lib/pannellum-markers';
+import { useViewerSceneGate } from '@/lib/pannellum-ready';
 import TourFloorPlan, { type FloorPlanPoint } from './tour-floor-plan';
 import { getOptimizedImageUrl, IMAGE_SIZES } from '@/lib/image-url';
 
@@ -161,8 +162,9 @@ export default function TourPlayer({
 
   const [currentSceneId, setCurrentSceneId] = useState<string | null>(firstSceneId);
   /** Scene whose texture is live and can therefore accept hotspots. Null between
-   *  a 'scenechange' and the matching 'load'. */
-  const [readySceneId, setReadySceneId] = useState<string | null>(null);
+   *  a 'scenechange' and the matching 'load', and keyed to the viewer instance
+   *  so a rebuild never inherits the outgoing viewer's readiness. */
+  const { liveSceneId, canAddHotspots, nextGeneration, markLive, markLoading } = useViewerSceneGate();
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -353,8 +355,10 @@ export default function TourPlayer({
     setLoadProgress(0);
     setAwaitingScene(false);
     setCurrentSceneId(startId);
-    setReadySceneId(null);
     settleHfovRef.current = null;
+    // Claim this rebuild's generation before any other effect in this commit
+    // can reach the half-built viewer.
+    const generation = nextGeneration();
     let retryTimer: number | undefined;
 
     const progressTimer = window.setInterval(() => {
@@ -421,7 +425,7 @@ export default function TourPlayer({
         }
         const sceneId = viewer.getScene?.();
         if (sceneId) {
-          setReadySceneId(sceneId);
+          markLive(generation, sceneId);
           onSceneChangeRef.current?.(sceneId);
           preloadFrom(sceneId);
         }
@@ -430,7 +434,7 @@ export default function TourPlayer({
         setCurrentSceneId(sceneId);
         // Pannellum tears down the outgoing scene's hotspots itself; hold our
         // pins back until the incoming scene reports 'load'.
-        setReadySceneId(null);
+        markLoading();
       });
       viewer.on('error', (msg: string) => {
         window.clearInterval(progressTimer);
@@ -491,7 +495,7 @@ export default function TourPlayer({
       try { viewer.destroy(); } catch { /* noop */ }
       viewerRef.current = null;
     };
-  }, [scenes, startId, attempt, goToScene, preloadFrom]);
+  }, [scenes, startId, attempt, goToScene, preloadFrom, nextGeneration, markLive, markLoading]);
 
   // ── comment pins ──────────────────────────────────────────────────────────
   // Only the standing scene's pins exist at any moment: Pannellum scopes
@@ -499,11 +503,11 @@ export default function TourPlayer({
   // carry every pin's DOM around with it.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || !readySceneId) return;
+    if (!viewer || !liveSceneId || !canAddHotspots()) return;
 
     const added: string[] = [];
     for (const c of comments) {
-      if (c.sceneId !== readySceneId) continue;
+      if (c.sceneId !== liveSceneId) continue;
       // Namespaced so a pin id can never collide with a navigation hotspot's.
       const hotspotId = `comment-${c.id}`;
       try {
@@ -526,12 +530,19 @@ export default function TourPlayer({
         console.warn('Failed to add tour comment pin', c.id, err);
       }
     }
+    // The scene id is required, not optional: in a tour Pannellum keeps each
+    // scene's hotspots in its own persistent config, and a bare removeHotSpot()
+    // only ever searches the scene standing at the time of the call. Walking
+    // away first — which is exactly when this cleanup runs — left every pin
+    // behind in the config it was added to, so returning to that room rebuilt
+    // it and stacked a second copy on top.
+    const pinnedScene = liveSceneId;
     return () => {
       for (const id of added) {
-        try { viewer.removeHotSpot(id); } catch { /* scene already torn down */ }
+        try { viewer.removeHotSpot(id, pinnedScene); } catch { /* scene already torn down */ }
       }
     };
-  }, [comments, selectedCommentId, readySceneId]);
+  }, [comments, selectedCommentId, liveSceneId, canAddHotspots]);
 
   // ── flying to a comment ───────────────────────────────────────────────────
   // Selecting a pin in the sidebar walks to its point and restores the view it

@@ -8,6 +8,7 @@ import 'pannellum';
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCw, Plus, Minus, MousePointer2, AlertTriangle, Loader2 } from 'lucide-react';
+import { useViewerSceneGate } from '@/lib/pannellum-ready';
 
 declare global {
   interface Window {
@@ -160,7 +161,10 @@ export default function PanoramaViewer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
+  // Readiness is tracked per viewer instance, not as a boolean: a plain flag
+  // lets pins be written to a viewer that has no scene yet. See the hook.
+  const { ready, canAddHotspots, nextGeneration, markLive } = useViewerSceneGate();
+  const isLoaded = ready !== null;
   const [loadProgress, setLoadProgress] = useState(0);
   const [currentHfov, setCurrentHfov] = useState(100);
   // Keep latest values reachable from persistent DOM listeners without re-init.
@@ -186,9 +190,11 @@ export default function PanoramaViewer({
     if (!containerRef.current || !imageUrl || typeof window === 'undefined' || !window.pannellum) return;
 
     setLoadError(null);
-    setIsLoaded(false);
     setLoadProgress(0);
     setCurrentHfov(100);
+    // Claim this rebuild's generation before any other effect in this commit
+    // can reach the half-built viewer.
+    const generation = nextGeneration();
 
     const progressTimer = window.setInterval(() => {
       setLoadProgress((prev) => (prev < 90 ? prev + Math.max(4, Math.floor(Math.random() * 8)) : prev));
@@ -215,7 +221,7 @@ export default function PanoramaViewer({
       viewer.on('load', () => {
         window.clearInterval(progressTimer);
         setLoadProgress(100);
-        setIsLoaded(true);
+        markLive(generation);
       });
       viewer.on('error', (msg: string) => {
         window.clearInterval(progressTimer);
@@ -262,12 +268,12 @@ export default function PanoramaViewer({
       try { viewer.destroy(); } catch { /* noop */ }
       viewerRef.current = null;
     };
-  }, [imageUrl, readOnly]);
+  }, [imageUrl, readOnly, nextGeneration, markLive]);
 
   // Sync hotspots whenever the comments or selection change, or when the image finishes loading.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || !isLoaded) return;
+    if (!viewer || !canAddHotspots()) return;
 
     // Pannellum has no "clear all" — track what we added and remove each.
     const added: string[] = [];
@@ -298,7 +304,7 @@ export default function PanoramaViewer({
         try { viewer.removeHotSpot(id); } catch { /* noop */ }
       }
     };
-  }, [hotspots, selectedId, isLoaded]);
+  }, [hotspots, selectedId, canAddHotspots]);
 
   const toggleAutoRotate = () => {
     const viewer = viewerRef.current;
