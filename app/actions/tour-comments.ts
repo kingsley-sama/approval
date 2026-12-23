@@ -16,7 +16,7 @@
  */
 
 import { createClient } from '@/lib/supabase/server';
-import { requireUser } from '@/lib/auth/require-user';
+import { requireTourAccess, requireTourAccessForComment } from '@/lib/auth/require-user';
 import {
   CreateTourCommentSchema,
   CreateTourReplySchema,
@@ -97,6 +97,7 @@ export async function getTourCommentsByScene(
 ): Promise<Record<string, TourComment[]>> {
   const byScene: Record<string, TourComment[]> = {};
   if (!tourProjectId) return byScene;
+  await requireTourAccess(tourProjectId);
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -129,6 +130,9 @@ export async function getTourCommentsByScene(
 /** Replies on one tour comment, oldest first. */
 export async function getTourReplies(commentId: string): Promise<TourComment[]> {
   if (!commentId) return [];
+  // Guests read replies through the share API, which carries its own token
+  // check — this path is the signed-in one and is checked against the tour.
+  await requireTourAccessForComment(commentId);
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('tour_comments')
@@ -154,7 +158,7 @@ export async function createTourComment(
   yaw: number,
   hfov?: number,
 ): Promise<CreateTourCommentResult> {
-  await requireUser();
+  await requireTourAccess(tourProjectId);
 
   const safePitch = clampPitch(pitch);
   const safeYaw = clampYaw(yaw);
@@ -212,7 +216,7 @@ export async function createTourReply(
   content: string,
   userName: string,
 ): Promise<CreateTourCommentResult> {
-  await requireUser();
+  await requireTourAccessForComment(parentCommentId);
 
   const parsed = CreateTourReplySchema.safeParse({
     parentCommentId,
@@ -271,7 +275,7 @@ export async function createTourReply(
 export async function resolveTourComment(
   commentId: string,
 ): Promise<{ success: boolean; status?: string; error?: string }> {
-  await requireUser();
+  await requireTourAccessForComment(commentId);
 
   const parsed = ResolveCommentSchema.safeParse({ commentId });
   if (!parsed.success) return { success: false, error: 'Invalid comment id' };
@@ -302,7 +306,7 @@ export async function updateTourCommentPosition(
   pitch: number,
   yaw: number,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccessForComment(commentId);
 
   const safePitch = clampPitch(pitch);
   const safeYaw = clampYaw(yaw);
@@ -342,7 +346,7 @@ export async function updateTourComment(
   commentId: string,
   content: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccessForComment(commentId);
 
   const parsed = UpdateCommentContentSchema.safeParse({ commentId, content: content.trim() });
   if (!parsed.success) {
@@ -375,7 +379,7 @@ export async function updateTourComment(
 export async function deleteTourComment(
   commentId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccessForComment(commentId);
 
   const parsed = DeleteCommentSchema.safeParse({ commentId });
   if (!parsed.success) return { success: false, error: 'Invalid comment id' };

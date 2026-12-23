@@ -13,7 +13,20 @@ import { signIn, signUp } from '@/app/actions/auth';
 import { ActionState } from '@/lib/auth/middleware';
 import { useState } from 'react';
 
-export function Login({ mode = 'signin' }: { mode?: 'signin' | 'signup' }) {
+/** The invite a sign-up is being made against; absent on the sign-in form. */
+export interface LoginInvite {
+  token: string;
+  email: string;
+  roleLabel: string;
+}
+
+export function Login({
+  mode = 'signin',
+  invite,
+}: {
+  mode?: 'signin' | 'signup';
+  invite?: LoginInvite;
+}) {
   const searchParams = useSearchParams();
   const redirect = searchParams.get('redirect');
   const [showPassword, setShowPassword] = useState(false);
@@ -78,6 +91,7 @@ export function Login({ mode = 'signin' }: { mode?: 'signin' | 'signup' }) {
             }}
           >
             <input type="hidden" name="redirect" value={redirect || ''} />
+            {invite && <input type="hidden" name="invite" value={invite.token} />}
 
             {mode === 'signup' && (
               <div className="space-y-2">
@@ -106,12 +120,18 @@ export function Login({ mode = 'signin' }: { mode?: 'signin' | 'signup' }) {
                 name="email"
                 type="email"
                 autoComplete="email"
-                defaultValue={state.email}
+                defaultValue={invite?.email ?? state.email}
+                readOnly={Boolean(invite)}
                 required
                 maxLength={50}
                 placeholder="Enter your email"
-                className="h-11 rounded-lg font-body"
+                className={`h-11 rounded-lg font-body${invite ? ' bg-muted text-muted-foreground' : ''}`}
               />
+              {invite && (
+                <p className="text-muted-foreground text-xs font-body">
+                  This invite is for this address, joining as {invite.roleLabel.toLowerCase()}.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -202,12 +222,11 @@ export function Login({ mode = 'signin' }: { mode?: 'signin' | 'signup' }) {
           {/* Toggle signin/signup */}
           <div className="mt-6 text-center">
             {mode === 'signin' ? (
-              <Link
-                href={`/sign-up${redirect ? `?redirect=${redirect}` : ''}`}
-                className="text-sm text-muted-foreground hover:text-foreground transition-colors font-body"
-              >
-                Don't have an account? <span className="font-semibold text-foreground">Sign up</span>
-              </Link>
+              // Accounts are invite-only, so there is nowhere for a "sign up"
+              // link to go: it would only land on the "invite needed" page.
+              <p className="text-sm text-muted-foreground font-body">
+                Accounts are created by invitation. Ask an admin to send you one.
+              </p>
             ) : (
               <Link
                 href={`/sign-in${redirect ? `?redirect=${redirect}` : ''}`}

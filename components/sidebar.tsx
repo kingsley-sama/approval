@@ -12,6 +12,7 @@ import {
   SidebarGroupContent, SidebarHeader, SidebarMenu,
   SidebarMenuButton, SidebarMenuItem, SidebarTrigger,
 } from '@/components/ui/sidebar'
+import { isSupplier } from '@/lib/auth/roles'
 interface NavItem {
   title: string;
   href: string;
@@ -34,6 +35,14 @@ const memberNavItems: NavItem[] = [
   { title: 'Websites', href: '/websites', icon: Monitor, badge: 'New' },
   { title: 'Panorama', href: '/panoramas', icon: Globe, badge: 'New' },
   { title: 'Tours', href: '/tours', icon: Orbit, badge: 'New' },
+  { title: 'Settings', href: '/projects/settings', icon: Settings },
+]
+
+// Suppliers are outside the company: they deliver tours and see nothing else.
+// Hiding the rest is presentation only — the real boundary is the role check in
+// each area's layout and the access check in every tour action.
+const supplierNavItems: NavItem[] = [
+  { title: 'Tours', href: '/tours', icon: Orbit },
   { title: 'Settings', href: '/projects/settings', icon: Settings },
 ]
 
@@ -65,7 +74,11 @@ function getInitials(name?: string | null, email?: string | null) {
 
 export default function AppSidebar({ user }: AppSidebarProps) {
   const pathname = usePathname()
-  const navItems = user?.role === 'admin' ? adminNavItems : memberNavItems
+  const navItems = user?.role === 'admin'
+    ? adminNavItems
+    : isSupplier(user?.role)
+      ? supplierNavItems
+      : memberNavItems
 
   const activeHref = navItems
     .filter(item => pathname === item.href || pathname.startsWith(item.href + '/'))

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { requireArea } from '@/lib/auth/guard-area';
 import { notFound } from 'next/navigation';
 import { getProjectNameForMetadata } from '@/lib/metadata/project-name';
 import { getProjectWorkspaceData } from '@/app/actions/threads';
@@ -27,6 +28,9 @@ export async function generateMetadata({ params, searchParams }: WebsitePageProp
  * re-capture, add pages) around an otherwise identical surface.
  */
 export default async function WebsiteProjectPage({ params, searchParams }: WebsitePageProps) {
+  // These workspaces sit outside the (with_sidebar) layout, so they do not
+  // inherit its check — a supplier typing the URL would otherwise land here.
+  await requireArea('websites');
   const [{ id }, { name }] = await Promise.all([params, searchParams]);
 
   const meta = await getWebsiteProjectMeta(id);

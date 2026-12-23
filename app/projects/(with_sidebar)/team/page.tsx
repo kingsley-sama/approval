@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Users, Mail, ShieldCheck, User, Search } from 'lucide-react'
+import { Users, ShieldCheck, User, Search, Truck } from 'lucide-react'
 import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
 import { getCurrentUser } from '@/app/actions/comments'
 import { getTeamMembers } from '@/app/actions/team'
+import InviteManager from '@/components/team/invite-manager'
+import { asRole, ROLE_LABELS } from '@/lib/auth/roles'
 
 interface TeamMember {
   id: string
@@ -17,13 +18,22 @@ interface TeamMember {
 }
 
 function RoleBadge({ role }: { role: string }) {
-  const isAdmin = role === 'admin'
+  const known = asRole(role)
+  const admin = known === 'admin'
+  // A supplier is outside the company, so it is called out rather than left to
+  // read as just another member.
+  const external = known === 'supplier'
+  const Icon = admin ? ShieldCheck : external ? Truck : User
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold ${
-      isAdmin ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+      admin
+        ? 'bg-primary/10 text-primary'
+        : external
+          ? 'bg-amber-100 text-amber-700'
+          : 'bg-muted text-muted-foreground'
     }`}>
-      {isAdmin ? <ShieldCheck className="h-3 w-3" /> : <User className="h-3 w-3" />}
-      {isAdmin ? 'Admin' : 'Member'}
+      <Icon className="h-3 w-3" />
+      {ROLE_LABELS[known]}
     </span>
   )
 }
@@ -34,7 +44,6 @@ export default function TeamPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isAuthorized, setIsAuthorized] = useState(false)
   const [search, setSearch] = useState('')
-  const [inviteEmail, setInviteEmail] = useState('')
 
   useEffect(() => {
     getCurrentUser().then(u => {
@@ -65,26 +74,8 @@ export default function TeamPage() {
         <span className="ml-auto text-sm text-muted-foreground">{members.length} member{members.length !== 1 ? 's' : ''}</span>
       </div>
 
-      {/* Invite row */}
-      <div className="border border-border rounded-xl p-5 bg-card mb-6 space-y-3">
-        <h2 className="text-sm font-semibold">Invite a new member</h2>
-        <p className="text-xs text-muted-foreground">
-          New members sign up at <code className="bg-muted px-1 rounded">/sign-up</code> — their role defaults to <strong>member</strong>. Use this to look up existing members and manage project access below.
-        </p>
-        <div className="flex gap-2">
-          <Input
-            placeholder="member@example.com"
-            value={inviteEmail}
-            onChange={e => setInviteEmail(e.target.value)}
-            className="max-w-xs h-9 text-sm"
-          />
-          <Button size="sm" disabled className="h-9 text-xs">
-            <Mail className="h-3.5 w-3.5 mr-1.5" />
-            Send invite
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">Email invitations coming soon.</p>
-      </div>
+      {/* Invites */}
+      <InviteManager />
 
       {/* Search + list */}
       <div className="border border-border rounded-xl bg-card overflow-hidden">

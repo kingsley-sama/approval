@@ -64,6 +64,21 @@ export function requireApiKey(request: NextRequest): NextResponse | null {
 }
 
 /**
+ * Whether a bearer value is one of the configured API keys.
+ *
+ * `requireApiKey` needs a NextRequest; the share-link server actions see only
+ * `headers()`, and they have to tell an automation caller (which has already
+ * passed requireApiKey in its route) apart from an anonymous web caller.
+ */
+export function isValidApiKeyValue(token: string): boolean {
+  const keys = getConfiguredKeys();
+  if (keys.length === 0) return false;
+  const candidate = token.trim();
+  if (!candidate) return false;
+  return keys.some((key) => safeCompare(key, candidate));
+}
+
+/**
  * Origin of the incoming request (respects reverse-proxy headers) so
  * returned URLs are correct for whatever host the API is served from.
  */

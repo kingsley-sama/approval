@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { requireArea } from '@/lib/auth/guard-area';
 import { getProjectNameForMetadata } from '@/lib/metadata/project-name';
 import { getPanoramaWorkspaceData } from '@/app/actions/panorama-images';
 import PanoramaWorkspace from './workspace';
@@ -19,6 +20,9 @@ export async function generateMetadata({ params, searchParams }: PanoramaPagePro
 }
 
 export default async function PanoramaProjectPage({ params, searchParams }: PanoramaPageProps) {
+  // These workspaces sit outside the (with_sidebar) layout, so they do not
+  // inherit its check — a supplier typing the URL would otherwise land here.
+  await requireArea('panoramas');
   const [{ id }, { name }] = await Promise.all([params, searchParams]);
   const initialData = await getPanoramaWorkspaceData(id);
 

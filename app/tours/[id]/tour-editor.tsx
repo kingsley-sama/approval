@@ -8,6 +8,7 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import { TruncatedName } from '@/components/ui/truncated-name';
 import { ArrowLeft, Loader2, Map as MapIcon, MessageSquare, Pencil, Upload } from 'lucide-react';
 import ShareLinkManager from '@/components/share-link-manager';
+import TourAccessManager from '@/components/tour/tour-access-manager';
 import TourScenesSidebar, { type TourSidebarScene } from '@/components/tour/tour-scenes-sidebar';
 import TourLinkModal, { type LinkCandidateScene } from '@/components/tour/tour-link-modal';
 // The review surfaces share one sidebar and one composer, so a pin behaves the
@@ -644,12 +645,19 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
               </Button>
             </IconTooltip>
           )}
-          <ShareLinkManager
-            resourceType="tour_project"
-            resourceId={projectId}
-            createdBy="user"
-            resourceName={projectName}
-          />
+          {currentUserRole === 'admin' && (
+            <TourAccessManager projectId={projectId} tourName={projectName} />
+          )}
+          {currentUserRole !== 'supplier' && (
+            // Suppliers deliver into the tour; sending it to a client is the
+            // agency's call, and the action refuses them anyway.
+            <ShareLinkManager
+              resourceType="tour_project"
+              resourceId={projectId}
+              createdBy="user"
+              resourceName={projectName}
+            />
+          )}
         </div>
       </header>
 

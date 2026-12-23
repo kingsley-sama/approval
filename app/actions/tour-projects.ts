@@ -3,7 +3,10 @@
 import { supabaseAdmin } from '@/lib/supabase';
 import { withWebVariants } from '@/lib/tour-variants-server';
 import { getUser } from '@/lib/db/queries';
-import { requireAdmin, requireUser } from '@/lib/auth/require-user';
+import { db } from '@/lib/db/drizzle';
+import { users } from '@/lib/db/schema';
+import { requireAdmin, requireUser, requireTourAccess } from '@/lib/auth/require-user';
+import { canCreateTours } from '@/lib/auth/roles';
 import type { TourComment } from './tour-comments';
 import { CreateProjectSchema, RenameProjectSchema } from '@/lib/validation/schemas';
 import { revalidatePath, unstable_noStore as noStore } from 'next/cache';
@@ -22,7 +25,11 @@ export interface CreateTourProjectResult {
 export async function createTourProject(
   input: CreateTourProjectInput
 ): Promise<CreateTourProjectResult> {
-  await requireAdmin();
+  // Suppliers create tours too — delivering one is why they have a login at
+  // all — so this is no longer admin-only. It cannot widen what they see: the
+  // new tour is granted to its creator and nobody else.
+  const creator = await requireUser();
+  if (!canCreateTours(creator.role)) throw new Error('Forbidden');
 
   const parsed = CreateProjectSchema.safeParse(input);
   if (!parsed.success) {
@@ -45,6 +52,22 @@ export async function createTourProject(
     if (error) {
       console.error('Error creating tour:', error);
       return { success: false, error: error.message };
+    }
+
+    // Grant the creator access to their own tour. Without this a non-admin
+    // would create a tour and immediately lose sight of it, since the dashboard
+    // and every guard below read this table.
+    if (data?.id && creator.email) {
+      const { error: accessError } = await supabaseAdmin
+        .from('tour_project_access')
+        .insert({
+          tour_project_id: data.id,
+          user_email: creator.email,
+          granted_by: creator.email,
+        });
+      if (accessError) {
+        console.error('Error granting creator tour access:', accessError);
+      }
     }
 
     revalidatePath('/tours');
@@ -132,7 +155,9 @@ export async function renameTourProject(
   name: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    await requireAdmin();
+    // Whoever may work in the tour may correct its name; deleting and
+    // duplicating stay with admins.
+    await requireTourAccess(projectId);
   } catch {
     return { success: false, error: 'Unauthorized' };
   }
@@ -282,6 +307,59 @@ export async function duplicateTourProject(
   return { success: true, newProjectId: newProject.id };
 }
 
+export interface TourAccessEntry {
+  email: string;
+  name: string | null;
+  role: string;
+  /** False when nobody has signed up against this address yet. */
+  hasAccount: boolean;
+  grantedBy: string | null;
+  grantedAt: string | null;
+}
+
+/**
+ * Who can open this tour, for the access panel.
+ *
+ * Admins are not listed: they reach every tour by role, so showing them here
+ * would imply a grant that could be taken away.
+ */
+export async function listTourAccess(projectId: string): Promise<TourAccessEntry[]> {
+  const currentUser = await getUser();
+  if (!currentUser || currentUser.role !== 'admin') return [];
+  if (!projectId) return [];
+
+  const { data, error } = await supabaseAdmin
+    .from('tour_project_access')
+    .select('user_email, granted_by, granted_at')
+    .eq('tour_project_id', projectId);
+
+  if (error) {
+    console.error('Error reading tour access:', error);
+    return [];
+  }
+
+  const rows = data ?? [];
+  if (rows.length === 0) return [];
+
+  // One lookup for the names and roles rather than a query per row.
+  const accounts = await db
+    .select({ email: users.email, name: users.name, role: users.role })
+    .from(users);
+  const byEmail = new Map(accounts.map(a => [a.email.trim().toLowerCase(), a]));
+
+  return rows.map(r => {
+    const account = byEmail.get((r.user_email ?? '').trim().toLowerCase());
+    return {
+      email: r.user_email,
+      name: account?.name ?? null,
+      role: account?.role ?? 'member',
+      hasAccount: Boolean(account),
+      grantedBy: r.granted_by ?? null,
+      grantedAt: r.granted_at ?? null,
+    };
+  });
+}
+
 export async function grantTourAccess(
   projectId: string,
   userEmail: string
@@ -376,7 +454,7 @@ export interface TourWorkspaceData {
 /** Everything the tour editor needs in one server call. */
 export async function getTourWorkspaceData(projectId: string): Promise<TourWorkspaceData> {
   noStore();
-  const user = await requireUser();
+  const user = await requireTourAccess(projectId);
 
   const [scenesRes, projectRes] = await Promise.all([
     supabaseAdmin

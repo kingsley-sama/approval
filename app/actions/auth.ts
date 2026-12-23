@@ -6,6 +6,8 @@ import { users, type NewUser } from '@/lib/db/schema';
 import { comparePasswords, hashPassword, setSession, getSession } from '@/lib/auth/session';
 import { redirect } from 'next/navigation';
 import { validatedAction } from '@/lib/auth/middleware';
+import { consumeInvite, findUsableInvite, INVITE_REJECTION_MESSAGES } from '@/lib/auth/invites';
+import { homePathFor } from '@/lib/auth/roles';
 import { cookies } from 'next/headers';
 
 function toAuthDbErrorMessage(error: unknown) {
@@ -56,7 +58,9 @@ export const signIn = validatedAction(signInSchema, async (data) => {
   }
 
   await setSession(foundUser);
-  redirect('/');
+  // Straight to the area this role can actually open: a supplier bounced off
+  // /projects would otherwise land on a page it is not allowed to see.
+  redirect(homePathFor(foundUser.role));
 });
 
 // ---------------------------------------------------------------------------
@@ -66,10 +70,23 @@ const signUpSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
   name: z.string().min(1).max(100).optional(),
+  // An account can only be created from an invite an admin issued. The token
+  // carries the role and the address, so neither is taken from the form.
+  invite: z.string().min(1).optional(),
 });
 
 export const signUp = validatedAction(signUpSchema, async (data) => {
-  const { email, password, name } = data;
+  const { password, name, invite: inviteToken } = data;
+
+  // The invite decides both the address and the role. Anything the form says
+  // about either is ignored, so a link meant for one person cannot be spent by
+  // another and nobody can promote themselves by editing the payload.
+  const checked = await findUsableInvite(inviteToken);
+  if ('rejection' in checked) {
+    return { error: INVITE_REJECTION_MESSAGES[checked.rejection], email: data.email };
+  }
+  const { invite } = checked;
+  const email = invite.email;
 
   let existing: Array<typeof users.$inferSelect> = [];
   try {
@@ -83,7 +100,14 @@ export const signUp = validatedAction(signUpSchema, async (data) => {
   }
 
   if (existing.length > 0) {
-    return { error: 'An account with this email already exists.', email };
+    return { error: INVITE_REJECTION_MESSAGES.email_taken, email };
+  }
+
+  // Spend the invite before the account exists. If two submissions race, the
+  // conditional update lets exactly one through; the loser is told the link is
+  // used rather than quietly getting a second account.
+  if (!(await consumeInvite(invite.id))) {
+    return { error: INVITE_REJECTION_MESSAGES.accepted, email };
   }
 
   const passwordHash = await hashPassword(password);
@@ -92,7 +116,7 @@ export const signUp = validatedAction(signUpSchema, async (data) => {
     email,
     passwordHash,
     name: name || null,
-    role: 'member',
+    role: invite.role,
   };
 
   let createdUser: typeof users.$inferSelect | undefined;
@@ -108,7 +132,7 @@ export const signUp = validatedAction(signUpSchema, async (data) => {
   }
 
   await setSession(createdUser);
-  redirect('/');
+  redirect(homePathFor(createdUser.role));
 });
 
 // ---------------------------------------------------------------------------

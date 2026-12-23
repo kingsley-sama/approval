@@ -62,9 +62,11 @@ type ToursDashboardProps = {
   initialProjects: TourProjectListItem[]
   initialTotal: number
   isAdmin: boolean
+  /** Admins and suppliers may start a tour; duplicating and deleting stay with admins. */
+  canCreate: boolean
 }
 
-export default function ToursDashboard({ initialProjects, initialTotal, isAdmin }: ToursDashboardProps) {
+export default function ToursDashboard({ initialProjects, initialTotal, isAdmin, canCreate }: ToursDashboardProps) {
   const router = useRouter()
   const { toast } = useToast()
   const [projects, setProjects] = useState<Project[]>(() => initialProjects.map(mapRow))
@@ -266,7 +268,7 @@ export default function ToursDashboard({ initialProjects, initialTotal, isAdmin 
               <Search className="h-3 w-3 mr-1" />
             </Button>
           </div>
-          {isAdmin && (
+          {canCreate && (
             <>
               <span className="text-sm text-muted-foreground">Or</span>
               <CreateTourModal
@@ -349,7 +351,7 @@ export default function ToursDashboard({ initialProjects, initialTotal, isAdmin 
               </TooltipTrigger>
               <TooltipContent>Sorted: {SORT_LABELS[sortOrder]} — click for {SORT_LABELS[nextSortOrder]}</TooltipContent>
             </Tooltip>
-            {isAdmin && (
+            {canCreate && (
               <Tooltip>
                 <CreateTourModal
                   onTourCreated={handleTourCreated}
@@ -379,7 +381,7 @@ export default function ToursDashboard({ initialProjects, initialTotal, isAdmin 
             <p>
               {searchQuery
                 ? `No tours match "${searchQuery}"`
-                : isAdmin
+                : canCreate
                 ? 'No tours yet. Create one to get started!'
                 : 'No tours have been shared with you yet.'}
             </p>
@@ -394,7 +396,7 @@ export default function ToursDashboard({ initialProjects, initialTotal, isAdmin 
                   onOpen={handleOpen}
                   onDuplicate={isAdmin ? handleDuplicate : () => {}}
                   onDelete={handleDelete}
-                  onRename={isAdmin ? handleRenameRequest : undefined}
+                  onRename={canCreate ? handleRenameRequest : undefined}
                   isAdmin={isAdmin}
                   isSelected={selectedIds.has(project.id)}
                   onSelect={handleToggleSelect}

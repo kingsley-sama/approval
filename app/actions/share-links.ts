@@ -9,6 +9,61 @@ import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { headers } from 'next/headers';
+import { requireUser, requireTourAccess } from '@/lib/auth/require-user';
+import { isSupplier } from '@/lib/auth/roles';
+import { isValidApiKeyValue } from '@/lib/api/auth';
+
+/**
+ * Gate on the three actions that mint, read back and withdraw share tokens.
+ *
+ * All three ran with no authentication at all: a server action is reachable by
+ * anyone who can post to its endpoint, so `getShareLinksForResource` would hand
+ * live tokens — which are themselves access to the content — to a caller who
+ * only had to know a project id, and `createShareLink` would mint one for any
+ * id in the database. Guest access still runs through `validateShareToken`,
+ * which stays public by design; these three are staff operations.
+ *
+ * Suppliers are refused outright. They deliver material into a tour; publishing
+ * a client's property to the open web is the agency's decision, not theirs.
+ */
+async function requireSharingRights(
+  resourceType: ShareResourceType,
+  resourceId: string,
+): Promise<{ email: string } | { error: string }> {
+  // An automation caller has already passed requireApiKey in its own route;
+  // without this the documented /api/v1 share-link endpoints would start
+  // failing, since they carry a bearer key and no session cookie.
+  try {
+    const h = await headers();
+    const bearer = (h.get('authorization') ?? '').match(/^Bearer\s+(.+)$/i);
+    if (bearer && isValidApiKeyValue(bearer[1])) return { email: 'api' };
+  } catch {
+    /* no request headers available — fall through to the session check */
+  }
+
+  let user;
+  try {
+    user = await requireUser();
+  } catch {
+    return { error: 'You must be signed in to manage share links.' };
+  }
+
+  if (isSupplier(user.role)) {
+    return { error: 'Suppliers cannot create or change share links.' };
+  }
+
+  // Tours are the one resource with an enforced per-project grant, so it is
+  // checked here too rather than trusting the role alone.
+  if (resourceType === 'tour_project') {
+    try {
+      await requireTourAccess(resourceId);
+    } catch {
+      return { error: 'You do not have access to this tour.' };
+    }
+  }
+
+  return { email: user.email };
+}
 
 async function getRequestOrigin(): Promise<string> {
   try {
@@ -80,6 +135,9 @@ export async function createShareLink(
 ): Promise<ShareLinkResult> {
   try {
     const validated = CreateShareLinkSchema.parse(input);
+
+    const rights = await requireSharingRights(validated.resourceType, validated.resourceId);
+    if ('error' in rights) return { success: false, error: rights.error };
 
     // Verify resource exists
     // 'website_project' resolves to markup_projects: a website review is a
@@ -225,6 +283,20 @@ export async function revokeShareLink(
   shareId: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    // Only the id arrives, so the link is read first to learn what it points at.
+    const { data: link } = await supabase
+      .from('share_links')
+      .select('resource_type, resource_id')
+      .eq('id', shareId)
+      .maybeSingle();
+    if (!link) return { success: false, error: 'That share link no longer exists.' };
+
+    const rights = await requireSharingRights(
+      link.resource_type as ShareResourceType,
+      link.resource_id,
+    );
+    if ('error' in rights) return { success: false, error: rights.error };
+
     const { error } = await supabase
       .from('share_links')
       .update({ is_active: false })
@@ -368,6 +440,9 @@ export async function getShareLinksForResource(
   resourceId: string
 ): Promise<{ success: boolean; shareLinks?: ShareLink[]; error?: string }> {
   try {
+    const rights = await requireSharingRights(resourceType, resourceId);
+    if ('error' in rights) return { success: false, error: rights.error };
+
     const { data, error } = await supabase
       .from('share_links')
       .select('*')

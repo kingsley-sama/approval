@@ -12,7 +12,7 @@
  */
 
 import { supabaseAdmin } from '@/lib/supabase';
-import { requireUser } from '@/lib/auth/require-user';
+import { requireTourAccess } from '@/lib/auth/require-user';
 import { SignedUploadUrlSchema } from '@/lib/validation/schemas';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
@@ -30,7 +30,7 @@ export async function getTourFloorPlanUploadUrl(
   fileName: string,
 ): Promise<{ success: boolean; signedUrl?: string; storagePath?: string; error?: string }> {
   try {
-    await requireUser();
+    await requireTourAccess(projectId);
 
     const parsed = SignedUploadUrlSchema.safeParse({ fileName });
     if (!parsed.success) return { success: false, error: 'Invalid file name' };
@@ -54,7 +54,7 @@ export async function setTourFloorPlan(
   projectId: string,
   storagePath: string,
 ): Promise<{ success: boolean; floorPlanPath?: string; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = z.object({
     projectId: z.string().uuid(),
@@ -84,7 +84,7 @@ export async function setTourFloorPlan(
 export async function clearTourFloorPlan(
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   if (!z.string().uuid().safeParse(projectId).success) {
     return { success: false, error: 'Invalid project id' };
@@ -120,7 +120,7 @@ export async function setTourScenePlanPosition(
   x: number,
   y: number,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = PlanPositionSchema.safeParse({
     sceneId,
@@ -147,7 +147,7 @@ export async function clearTourScenePlanPosition(
   sceneId: string,
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = z.object({
     sceneId: z.string().uuid(),

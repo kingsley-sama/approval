@@ -1,7 +1,9 @@
 'use server';
 
 import { supabaseAdmin } from '@/lib/supabase';
-import { requireUser } from '@/lib/auth/require-user';
+// Every scene write used to need only a signed-in user, which let anyone
+// with a tour's id edit it. They are now checked against that tour's access.
+import { requireTourAccess, requireTourAccessForScene } from '@/lib/auth/require-user';
 import {
   SignedUploadUrlSchema,
   RegisterTourSceneSchema,
@@ -33,7 +35,7 @@ export async function getTourSceneUploadUrl(
   fileName: string,
 ): Promise<SignedUploadUrlResult> {
   try {
-    await requireUser();
+    await requireTourAccess(projectId);
 
     const parsed = SignedUploadUrlSchema.safeParse({ fileName });
     if (!parsed.success) return { success: false, error: 'Invalid file name' };
@@ -62,7 +64,7 @@ export async function getTourSceneWebUploadUrl(
   sceneId: string,
 ): Promise<{ success: boolean; signedUrl?: string; webUrl?: string; error?: string }> {
   try {
-    await requireUser();
+    await requireTourAccessForScene(sceneId);
 
     const { data: scene, error: sceneError } = await supabaseAdmin
       .from('tour_scenes')
@@ -101,7 +103,7 @@ export async function registerTourScene(
   fileName: string,
   storagePath: string,
 ): Promise<RegisterTourSceneResult> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = RegisterTourSceneSchema.safeParse({ projectId, fileName, storagePath });
   if (!parsed.success) {
@@ -190,7 +192,7 @@ export async function renameTourScene(
   name: string,
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = RenameTourSceneSchema.safeParse({ sceneId, name });
   if (!parsed.success) {
@@ -217,7 +219,7 @@ export async function deleteTourScene(
   sceneId: string,
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   // If this scene is the current preview, clear it so syncTourProjectMeta refills it.
   const { data: scene } = await supabaseAdmin
@@ -252,7 +254,7 @@ export async function deleteTourScene(
 
 /** Persist a drag-reordered scene list. */
 export async function reorderTourScenes(projectId: string, orderedSceneIds: string[]) {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   if (!projectId || !Array.isArray(orderedSceneIds) || orderedSceneIds.length === 0) {
     return { success: false, error: 'Invalid reorder request' };
@@ -285,7 +287,7 @@ export async function updateTourSceneView(
   view: { pitch: number; yaw: number; hfov: number },
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   const parsed = UpdateTourSceneViewSchema.safeParse({ sceneId, ...view });
   if (!parsed.success) {
@@ -316,7 +318,7 @@ export async function setTourStartScene(
   projectId: string,
   sceneId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccess(projectId);
 
   // The start scene must belong to this tour.
   const { data: scene } = await supabaseAdmin
