@@ -6,6 +6,7 @@ import { getUser } from '@/lib/db/queries';
 import { db } from '@/lib/db/drizzle';
 import { users } from '@/lib/db/schema';
 import { requireAdmin, requireUser, requireTourAccess } from '@/lib/auth/require-user';
+import { asHotspotKind } from '@/lib/tours';
 import { canCreateTours } from '@/lib/auth/roles';
 import type { TourComment } from './tour-comments';
 import { CreateProjectSchema, RenameProjectSchema } from '@/lib/validation/schemas';
@@ -280,13 +281,19 @@ export async function duplicateTourProject(
       .in('scene_id', scenes.map((s) => s.id));
 
     const remapped = (hotspots ?? [])
-      .filter(h => idMap.has(h.scene_id) && idMap.has(h.target_scene_id))
+      // A navigation link needs both ends copied; an information tag has no
+      // destination at all, so it travels with its scene.
+      .filter(h => idMap.has(h.scene_id)
+        && (h.kind === 'info' || idMap.has(h.target_scene_id ?? '')))
       .map(h => ({
         scene_id: idMap.get(h.scene_id)!,
-        target_scene_id: idMap.get(h.target_scene_id)!,
+        kind: h.kind,
+        target_scene_id: h.kind === 'info' ? null : idMap.get(h.target_scene_id ?? '')!,
         pitch: h.pitch,
         yaw: h.yaw,
         label: h.label,
+        body: h.body,
+        link_url: h.link_url,
         target_pitch: h.target_pitch,
         target_yaw: h.target_yaw,
       }));
@@ -430,10 +437,14 @@ export interface TourSceneRecord {
 export interface TourHotspotRecord {
   id: string;
   scene_id: string;
-  target_scene_id: string;
+  /** Null on an information tag, which has no destination. */
+  target_scene_id: string | null;
+  kind: 'navigate' | 'info';
   pitch: number;
   yaw: number;
   label: string | null;
+  body: string | null;
+  link_url: string | null;
   target_pitch: number | null;
   target_yaw: number | null;
 }
@@ -479,7 +490,7 @@ export async function getTourWorkspaceData(projectId: string): Promise<TourWorks
   if (scenes.length > 0) {
     const { data: hotspotRows, error: hotspotsError } = await supabaseAdmin
       .from('tour_hotspots')
-      .select('id, scene_id, target_scene_id, pitch, yaw, label, target_pitch, target_yaw')
+      .select('id, scene_id, target_scene_id, kind, pitch, yaw, label, body, link_url, target_pitch, target_yaw')
       .in('scene_id', scenes.map((s) => s.id))
       .order('created_at', { ascending: true });
 
@@ -487,7 +498,7 @@ export async function getTourWorkspaceData(projectId: string): Promise<TourWorks
       console.error('Error fetching tour hotspots:', hotspotsError);
     }
     for (const h of hotspotRows ?? []) {
-      (hotspotsByScene[h.scene_id] ??= []).push(h);
+      (hotspotsByScene[h.scene_id] ??= []).push({ ...h, kind: asHotspotKind(h.kind) });
     }
   }
 

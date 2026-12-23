@@ -139,13 +139,37 @@ export const UpdateTourSceneViewSchema = z.object({
   hfov: z.number().min(30).max(160),
 });
 
-export const CreateTourHotspotSchema = z.object({
-  sceneId: z.string().uuid(),
-  targetSceneId: z.string().uuid(),
-  pitch: z.number().min(-90).max(90),
-  yaw: z.number().min(-180).max(180),
-  label: z.string().trim().max(200).optional(),
-});
+/** A marker either walks you somewhere ('navigate') or tells you something ('info'). */
+export const TOUR_HOTSPOT_KIND = z.enum(['navigate', 'info']);
+
+/** Only http(s). A tag's link opens in the visitor's browser, so javascript: and
+ *  data: URLs would be an injection route through content a supplier types. */
+const TagLinkSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .url()
+  .refine(v => /^https?:\/\//i.test(v), 'Link must start with http:// or https://');
+
+export const CreateTourHotspotSchema = z
+  .object({
+    sceneId: z.string().uuid(),
+    kind: TOUR_HOTSPOT_KIND.default('navigate'),
+    targetSceneId: z.string().uuid().optional(),
+    pitch: z.number().min(-90).max(90),
+    yaw: z.number().min(-180).max(180),
+    label: z.string().trim().max(200).optional(),
+    body: z.string().trim().max(2000).optional(),
+    linkUrl: TagLinkSchema.optional(),
+  })
+  .refine(v => v.kind !== 'navigate' || !!v.targetSceneId, {
+    message: 'A navigation link needs a target scene',
+    path: ['targetSceneId'],
+  })
+  .refine(v => v.kind !== 'info' || !!v.label, {
+    message: 'An information tag needs a title',
+    path: ['label'],
+  });
 
 export const UpdateTourHotspotSchema = z.object({
   hotspotId: z.string().uuid(),
@@ -153,6 +177,12 @@ export const UpdateTourHotspotSchema = z.object({
   pitch: z.number().min(-90).max(90).optional(),
   yaw: z.number().min(-180).max(180).optional(),
   label: z.string().trim().max(200).nullable().optional(),
+  body: z.string().trim().max(2000).nullable().optional(),
+  linkUrl: TagLinkSchema.nullable().optional(),
+  /** Where the visitor looks on arriving through this link; null clears it
+   *  back to the target scene's own entry view. */
+  targetPitch: z.number().min(-90).max(90).nullable().optional(),
+  targetYaw: z.number().min(-180).max(180).nullable().optional(),
 });
 
 // ─── websites ──────────────────────────────────────────────────────────────

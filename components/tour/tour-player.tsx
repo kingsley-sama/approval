@@ -8,7 +8,8 @@ import 'pannellum';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Loader2, Map as MapIcon, Maximize2, Minimize2, Minus, MousePointer2, Plus, RotateCw,
+  AlertTriangle, ExternalLink, Loader2, Map as MapIcon, Maximize2, Minimize2, Minus, MousePointer2,
+  Plus, RotateCw, X,
 } from 'lucide-react';
 import {
   panoramaSrc, panoramaRetrySrc, plainPannellumError, buildTourHotspotMarker, MAX_AUTO_RETRIES,
@@ -26,10 +27,15 @@ declare global {
 
 export interface TourPlayerHotspot {
   id: string;
+  /** 'navigate' walks to another scene; 'info' opens a note. */
+  kind?: 'navigate' | 'info';
   pitch: number;
   yaw: number;
   label: string;
-  targetSceneId: string;
+  /** Information tags only. */
+  body?: string | null;
+  linkUrl?: string | null;
+  targetSceneId: string | null;
   targetPitch: number | null;
   targetYaw: number | null;
 }
@@ -176,6 +182,11 @@ export default function TourPlayer({
   const isFullscreen = nativeFullscreen || cssFullscreen;
   const [currentHfov, setCurrentHfov] = useState(scenes[0]?.initialHfov ?? 105);
   const [showPlan, setShowPlan] = useState(false);
+  /** The information tag the visitor has open, if any. */
+  const [openTag, setOpenTag] = useState<TourPlayerHotspot | null>(null);
+
+  // A tag belongs to the scene it sits in; walking away closes it.
+  useEffect(() => { setOpenTag(null); }, [currentSceneId]);
   // Reload attempt after a scene fails: rebuilds the viewer at that scene with a
   // cache-busted URL. Scoped to the current `scenes` so new tour data starts fresh.
   const [reload, setReload] = useState<{ scenes: TourPlayerScene[]; sceneId: string; attempt: number } | null>(null);
@@ -387,7 +398,15 @@ export default function TourPlayer({
           createTooltipFunc: buildTourHotspotMarker,
           createTooltipArgs: {
             label: h.label,
-            onClick: () => goToScene(h.targetSceneId, h.targetPitch, h.targetYaw, { pitch: h.pitch, yaw: h.yaw }),
+            kind: h.kind === 'info' ? 'info' : 'navigate',
+            onClick: () => {
+              if (h.kind === 'info') {
+                setOpenTag(h);
+                return;
+              }
+              if (!h.targetSceneId) return;
+              goToScene(h.targetSceneId, h.targetPitch, h.targetYaw, { pitch: h.pitch, yaw: h.yaw });
+            },
           },
         })),
       };
@@ -834,6 +853,42 @@ export default function TourPlayer({
               {currentIndex + 1} / {scenes.length}
             </span>
           )}
+        </div>
+      )}
+
+      {/* An information tag the visitor opened. Positioned away from the
+          bottom scene strip so it never covers the thumbnails. */}
+      {openTag && (
+        <div className="absolute left-1/2 top-6 z-40 w-[min(22rem,calc(100%-2rem))] -translate-x-1/2">
+          <div className="rounded-xl border border-white/15 bg-black/80 p-4 text-white shadow-2xl backdrop-blur-md">
+            <div className="flex items-start gap-3">
+              <h3 className="flex-1 text-sm font-semibold leading-snug">{openTag.label}</h3>
+              <button
+                type="button"
+                onClick={() => setOpenTag(null)}
+                aria-label="Close"
+                className="-mr-1 -mt-1 rounded-md p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {openTag.body && (
+              <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-white/80">
+                {openTag.body}
+              </p>
+            )}
+            {openTag.linkUrl && (
+              <a
+                href={openTag.linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-orange-300 underline-offset-2 hover:underline"
+              >
+                Open link
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
         </div>
       )}
     </div>

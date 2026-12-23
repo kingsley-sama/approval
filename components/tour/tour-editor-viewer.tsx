@@ -23,6 +23,8 @@ declare global {
 
 export interface EditorHotspot {
   id: string;
+  /** 'navigate' walks to another scene; 'info' is a note on the panorama. */
+  kind?: 'navigate' | 'info';
   pitch: number;
   yaw: number;
   /** Label shown on the marker (falls back to the target scene's name). */
@@ -197,6 +199,7 @@ export default function TourEditorViewer({
           createTooltipFunc: buildTourHotspotMarker,
           createTooltipArgs: {
             label: h.label,
+            kind: h.kind === 'info' ? 'info' : 'navigate',
             selected: h.id === selectedHotspotId,
             onClick: () => onSelectRef.current(h.id),
           },
@@ -292,11 +295,11 @@ export default function TourEditorViewer({
               linkMode ? 'bg-orange-500 text-white ring-2 ring-orange-300/70' : 'bg-black/50 text-white hover:bg-black/70'
             }`}
             title={linkMode
-              ? 'Link mode is ON — click the panorama where visitors should walk to another scene. Click here or press Esc to stop.'
-              : 'Place a navigation link to another scene'}
+              ? 'Marker mode is ON — click the panorama to place a doorway or an information tag. Click here or press Esc to stop.'
+              : 'Place a navigation link or an information tag'}
           >
             {linkMode ? <MousePointer2 size={13} /> : <Link2 size={13} />}
-            {linkMode ? 'Link mode: ON' : 'Add navigation link'}
+            {linkMode ? 'Marker mode: ON' : 'Add marker'}
           </button>
         )}
       </div>

@@ -23,12 +23,24 @@ export interface TourSceneRow {
 export interface TourHotspotRow {
   id: string;
   scene_id: string;
-  target_scene_id: string;
+  target_scene_id: string | null;
+  kind?: 'navigate' | 'info' | null;
   pitch: number;
   yaw: number;
   label: string | null;
+  body?: string | null;
+  link_url?: string | null;
   target_pitch: number | null;
   target_yaw: number | null;
+}
+
+/**
+ * The `kind` column is a plain text column with a CHECK constraint, so it
+ * arrives typed as `string`. Anything unexpected reads as a navigation link,
+ * which is what every row created before migration 027 is.
+ */
+export function asHotspotKind(value: string | null | undefined): 'navigate' | 'info' {
+  return value === 'info' ? 'info' : 'navigate';
 }
 
 export function tourSceneName(scene: Pick<TourSceneRow, 'name' | 'image_filename'>): string {
@@ -50,13 +62,17 @@ export function mapScenesToPlayer(
     planX: scene.plan_x ?? null,
     planY: scene.plan_y ?? null,
     hotspots: (hotspotsByScene[scene.id] ?? [])
-      // A hotspot whose target scene was deleted can't be walked — hide it.
-      .filter(h => nameById.has(h.target_scene_id))
+      // A navigation link whose target scene was deleted can't be walked, so
+      // hide it. An information tag has no target and is always shown.
+      .filter(h => h.kind === 'info' || nameById.has(h.target_scene_id ?? ''))
       .map(h => ({
         id: h.id,
+        kind: h.kind === 'info' ? ('info' as const) : ('navigate' as const),
         pitch: h.pitch,
         yaw: h.yaw,
-        label: h.label || nameById.get(h.target_scene_id) || 'Scene',
+        label: h.label || nameById.get(h.target_scene_id ?? '') || 'Scene',
+        body: h.body ?? null,
+        linkUrl: h.link_url ?? null,
         targetSceneId: h.target_scene_id,
         targetPitch: h.target_pitch,
         targetYaw: h.target_yaw,

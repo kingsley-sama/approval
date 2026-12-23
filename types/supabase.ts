@@ -915,10 +915,13 @@ export type Database = {
         Row: {
           id: string
           scene_id: string
-          target_scene_id: string
+          target_scene_id: string | null
+          kind: string
           pitch: number
           yaw: number
           label: string | null
+          body: string | null
+          link_url: string | null
           target_pitch: number | null
           target_yaw: number | null
           created_at: string | null
@@ -927,10 +930,13 @@ export type Database = {
         Insert: {
           id?: string
           scene_id: string
-          target_scene_id: string
+          target_scene_id?: string | null
+          kind?: string
           pitch: number
           yaw: number
           label?: string | null
+          body?: string | null
+          link_url?: string | null
           target_pitch?: number | null
           target_yaw?: number | null
           created_at?: string | null
@@ -939,10 +945,13 @@ export type Database = {
         Update: {
           id?: string
           scene_id?: string
-          target_scene_id?: string
+          target_scene_id?: string | null
+          kind?: string
           pitch?: number
           yaw?: number
           label?: string | null
+          body?: string | null
+          link_url?: string | null
           target_pitch?: number | null
           target_yaw?: number | null
           created_at?: string | null

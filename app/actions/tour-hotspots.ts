@@ -8,6 +8,7 @@ import {
 import { CreateTourHotspotSchema, UpdateTourHotspotSchema } from '@/lib/validation/schemas';
 import { revalidatePath } from 'next/cache';
 import type { TourHotspotRecord } from './tour-projects';
+import { asHotspotKind } from '@/lib/tours';
 
 export interface TourHotspotResult {
   success: boolean;
@@ -36,10 +37,13 @@ async function validateScenePair(sceneId: string, targetSceneId: string): Promis
 export async function createTourHotspot(
   input: {
     sceneId: string;
-    targetSceneId: string;
+    kind?: 'navigate' | 'info';
+    targetSceneId?: string;
     pitch: number;
     yaw: number;
     label?: string;
+    body?: string;
+    linkUrl?: string;
   },
   projectId: string,
 ): Promise<TourHotspotResult> {
@@ -50,21 +54,29 @@ export async function createTourHotspot(
     return { success: false, error: 'Invalid input: ' + parsed.error.issues[0]?.message };
   }
 
-  const pairError = await validateScenePair(parsed.data.sceneId, parsed.data.targetSceneId);
-  if (pairError) return { success: false, error: pairError };
+  const isNavigation = parsed.data.kind === 'navigate';
+
+  // Only a navigation link has a destination to check.
+  if (isNavigation) {
+    const pairError = await validateScenePair(parsed.data.sceneId, parsed.data.targetSceneId!);
+    if (pairError) return { success: false, error: pairError };
+  }
 
   const { data, error } = await supabaseAdmin
     .from('tour_hotspots')
     .insert({
       scene_id: parsed.data.sceneId,
-      target_scene_id: parsed.data.targetSceneId,
+      kind: parsed.data.kind,
+      target_scene_id: isNavigation ? parsed.data.targetSceneId : null,
       pitch: parsed.data.pitch,
       yaw: parsed.data.yaw,
       label: parsed.data.label || null,
+      body: isNavigation ? null : parsed.data.body || null,
+      link_url: isNavigation ? null : parsed.data.linkUrl || null,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .select('id, scene_id, target_scene_id, pitch, yaw, label, target_pitch, target_yaw')
+    .select('id, scene_id, target_scene_id, kind, pitch, yaw, label, body, link_url, target_pitch, target_yaw')
     .single();
 
   if (error) {
@@ -73,7 +85,7 @@ export async function createTourHotspot(
   }
 
   revalidatePath(`/tours/${projectId}`);
-  return { success: true, hotspot: data };
+  return { success: true, hotspot: { ...data, kind: asHotspotKind(data.kind) } };
 }
 
 /** Retarget, relabel, or move an existing navigation link. */
@@ -84,6 +96,10 @@ export async function updateTourHotspot(
     pitch?: number;
     yaw?: number;
     label?: string | null;
+    body?: string | null;
+    linkUrl?: string | null;
+    targetPitch?: number | null;
+    targetYaw?: number | null;
   },
   projectId: string,
 ): Promise<TourHotspotResult> {
@@ -111,12 +127,17 @@ export async function updateTourHotspot(
   if (parsed.data.pitch !== undefined) update.pitch = parsed.data.pitch;
   if (parsed.data.yaw !== undefined) update.yaw = parsed.data.yaw;
   if (parsed.data.label !== undefined) update.label = parsed.data.label || null;
+  if (parsed.data.body !== undefined) update.body = parsed.data.body || null;
+  if (parsed.data.linkUrl !== undefined) update.link_url = parsed.data.linkUrl || null;
+  // Explicit null clears the override, so `=== undefined` is the only skip.
+  if (parsed.data.targetPitch !== undefined) update.target_pitch = parsed.data.targetPitch;
+  if (parsed.data.targetYaw !== undefined) update.target_yaw = parsed.data.targetYaw;
 
   const { data, error } = await supabaseAdmin
     .from('tour_hotspots')
     .update(update)
     .eq('id', parsed.data.hotspotId)
-    .select('id, scene_id, target_scene_id, pitch, yaw, label, target_pitch, target_yaw')
+    .select('id, scene_id, target_scene_id, kind, pitch, yaw, label, body, link_url, target_pitch, target_yaw')
     .single();
 
   if (error) {
@@ -125,7 +146,7 @@ export async function updateTourHotspot(
   }
 
   revalidatePath(`/tours/${projectId}`);
-  return { success: true, hotspot: data };
+  return { success: true, hotspot: { ...data, kind: asHotspotKind(data.kind) } };
 }
 
 export async function deleteTourHotspot(

@@ -6,11 +6,11 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { TruncatedName } from '@/components/ui/truncated-name';
-import { ArrowLeft, Loader2, Map as MapIcon, MessageSquare, Pencil, Upload } from 'lucide-react';
+import { ArrowLeft, Compass, Loader2, Map as MapIcon, MessageSquare, Pencil, Upload } from 'lucide-react';
 import ShareLinkManager from '@/components/share-link-manager';
 import TourAccessManager from '@/components/tour/tour-access-manager';
 import TourScenesSidebar, { type TourSidebarScene } from '@/components/tour/tour-scenes-sidebar';
-import TourLinkModal, { type LinkCandidateScene } from '@/components/tour/tour-link-modal';
+import TourLinkModal, { type LinkCandidateScene, type MarkerDraft } from '@/components/tour/tour-link-modal';
 // The review surfaces share one sidebar and one composer, so a pin behaves the
 // same whether it sits on an image, a panorama or a point inside a tour.
 import TourPlanModal, { type PlanScene } from '@/components/tour/tour-plan-modal';
@@ -88,6 +88,12 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
   const [linkMode, setLinkMode] = useState(false);
   const [pendingCoords, setPendingCoords] = useState<{ pitch: number; yaw: number } | null>(null);
   const [editingHotspot, setEditingHotspot] = useState<TourHotspotRecord | null>(null);
+  /** Set while the studio is aiming the arrival view for one navigation link. */
+  const [aimingLink, setAimingLink] = useState<{
+    hotspotId: string;
+    fromSceneName: string;
+    returnSceneId: string | null;
+  } | null>(null);
   const [isSavingLink, setIsSavingLink] = useState(false);
   const [isSavingView, setIsSavingView] = useState(false);
 
@@ -126,12 +132,14 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
   const editorHotspots = useMemo(() => {
     if (!currentScene) return [];
     return (hotspotsByScene[currentScene.id] ?? [])
-      .filter(h => sceneNameById.has(h.target_scene_id))
+      // A navigation link to a deleted scene can't be walked; a tag has no target.
+      .filter(h => h.kind === 'info' || sceneNameById.has(h.target_scene_id ?? ''))
       .map(h => ({
         id: h.id,
+        kind: h.kind,
         pitch: h.pitch,
         yaw: h.yaw,
-        label: h.label || sceneNameById.get(h.target_scene_id) || 'Scene',
+        label: h.label || sceneNameById.get(h.target_scene_id ?? '') || 'Scene',
       }));
   }, [currentScene, hotspotsByScene, sceneNameById]);
 
@@ -342,6 +350,36 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
 
   const handleCaptureView = async (view: { pitch: number; yaw: number; hfov: number }) => {
     if (!currentScene) return;
+
+    // While aiming, the same control saves the arrival view of one link rather
+    // than the scene's own entry view.
+    if (aimingLink) {
+      setIsSavingView(true);
+      const result = await updateTourHotspot(
+        { hotspotId: aimingLink.hotspotId, targetPitch: view.pitch, targetYaw: view.yaw },
+        projectId,
+      );
+      setIsSavingView(false);
+      if (!result.success || !result.hotspot) {
+        toast({ title: 'Failed to save arrival view', description: result.error ?? 'Please try again.', variant: 'destructive' });
+        return;
+      }
+      const updated = result.hotspot;
+      setHotspotsByScene(prev => ({
+        ...prev,
+        [updated.scene_id]: (prev[updated.scene_id] ?? []).map(h => h.id === updated.id ? updated : h),
+      }));
+      const back = aimingLink.returnSceneId;
+      const from = aimingLink.fromSceneName;
+      setAimingLink(null);
+      if (back) handleSelectScene(back);
+      toast({
+        title: 'Arrival view saved',
+        description: `Visitors arriving from ${from} will face this direction.`,
+      });
+      return;
+    }
+
     setIsSavingView(true);
     const result = await updateTourSceneView(currentScene.id, view, projectId);
     setIsSavingView(false);
@@ -378,8 +416,14 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
       setEditingHotspot(hotspot);
       return;
     }
-    // Link mode OFF: clicking a marker walks to its target scene, like the player.
-    if (sceneNameById.has(hotspot.target_scene_id)) {
+    // Link mode OFF: a navigation marker walks to its target, like the player.
+    // A tag has nowhere to walk, so it opens for editing instead of doing
+    // nothing, which would read as a broken marker.
+    if (hotspot.kind === 'info') {
+      setEditingHotspot(hotspot);
+      return;
+    }
+    if (hotspot.target_scene_id && sceneNameById.has(hotspot.target_scene_id)) {
       handleSelectScene(hotspot.target_scene_id);
     }
   }, [hotspotsByScene, linkMode, sceneNameById, handleSelectScene]);
@@ -389,21 +433,29 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
     setEditingHotspot(null);
   };
 
-  const handleSubmitLink = async (targetSceneId: string, label: string) => {
+  const handleSubmitLink = async (draft: MarkerDraft) => {
     if (!currentScene) return;
+    const isTag = draft.kind === 'info';
     setIsSavingLink(true);
 
     if (pendingCoords) {
       const result = await createTourHotspot({
         sceneId: currentScene.id,
-        targetSceneId,
+        kind: draft.kind,
+        targetSceneId: draft.targetSceneId ?? undefined,
         pitch: pendingCoords.pitch,
         yaw: pendingCoords.yaw,
-        label: label || undefined,
+        label: draft.label || undefined,
+        body: draft.body || undefined,
+        linkUrl: draft.linkUrl || undefined,
       }, projectId);
       setIsSavingLink(false);
       if (!result.success || !result.hotspot) {
-        toast({ title: 'Failed to add link', description: result.error ?? 'Please try again.', variant: 'destructive' });
+        toast({
+          title: isTag ? 'Failed to add tag' : 'Failed to add link',
+          description: result.error ?? 'Please try again.',
+          variant: 'destructive',
+        });
         return;
       }
       const hotspot = result.hotspot;
@@ -419,12 +471,19 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
     if (editingHotspot) {
       const result = await updateTourHotspot({
         hotspotId: editingHotspot.id,
-        targetSceneId,
-        label: label || null,
+        // The kind never changes after creation, so only that kind's own
+        // fields are sent.
+        ...(isTag
+          ? { label: draft.label || null, body: draft.body || null, linkUrl: draft.linkUrl || null }
+          : { targetSceneId: draft.targetSceneId ?? undefined, label: draft.label || null }),
       }, projectId);
       setIsSavingLink(false);
       if (!result.success || !result.hotspot) {
-        toast({ title: 'Failed to update link', description: result.error ?? 'Please try again.', variant: 'destructive' });
+        toast({
+          title: isTag ? 'Failed to update tag' : 'Failed to update link',
+          description: result.error ?? 'Please try again.',
+          variant: 'destructive',
+        });
         return;
       }
       const hotspot = result.hotspot;
@@ -434,6 +493,49 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
       }));
       closeLinkModal();
     }
+  };
+
+  // ── arrival direction ─────────────────────────────────────────────────────
+  // Aiming happens in the target scene: the studio walks there, turns the view
+  // to what a visitor should see on arrival, and saves it against this link.
+
+  const handleAimArrival = () => {
+    if (!editingHotspot?.target_scene_id) return;
+    setAimingLink({
+      hotspotId: editingHotspot.id,
+      fromSceneName: currentScene ? tourSceneName(currentScene) : 'the previous scene',
+      returnSceneId: currentScene?.id ?? null,
+    });
+    closeLinkModal();
+    handleSelectScene(editingHotspot.target_scene_id);
+  };
+
+  const handleClearArrival = async () => {
+    if (!editingHotspot) return;
+    const hotspot = editingHotspot;
+    setIsSavingLink(true);
+    const result = await updateTourHotspot(
+      { hotspotId: hotspot.id, targetPitch: null, targetYaw: null },
+      projectId,
+    );
+    setIsSavingLink(false);
+    if (!result.success || !result.hotspot) {
+      toast({ title: 'Failed to clear arrival view', description: result.error ?? 'Please try again.', variant: 'destructive' });
+      return;
+    }
+    const updated = result.hotspot;
+    setHotspotsByScene(prev => ({
+      ...prev,
+      [updated.scene_id]: (prev[updated.scene_id] ?? []).map(h => h.id === updated.id ? updated : h),
+    }));
+    setEditingHotspot(updated);
+    toast({ title: 'Arrival view cleared', description: "Visitors will arrive facing this scene's own entry view." });
+  };
+
+  const cancelAiming = () => {
+    const back = aimingLink?.returnSceneId;
+    setAimingLink(null);
+    if (back) handleSelectScene(back);
   };
 
   const handleDeleteLink = async () => {
@@ -713,6 +815,23 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
             />
           </>
         ) : currentScene ? (
+          <>
+          {aimingLink && (
+            <div className="absolute inset-x-0 top-0 z-30 flex flex-wrap items-center justify-center gap-3 bg-orange-600/95 px-4 py-2.5 text-white shadow-lg">
+              <Compass className="h-4 w-4 shrink-0" />
+              <p className="text-sm font-medium">
+                Turn the view to what a visitor should see arriving from{' '}
+                <span className="font-semibold">{aimingLink.fromSceneName}</span>, then save it.
+              </p>
+              <button
+                type="button"
+                onClick={cancelAiming}
+                className="rounded-md px-2 py-1 text-xs font-semibold text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <TourEditorViewer
             scene={{
               id: currentScene.id,
@@ -732,6 +851,7 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
             isSavingView={isSavingView}
             readOnly={!canEdit}
           />
+          </>
         ) : null}
 
         {mode === 'edit' && (
@@ -777,11 +897,21 @@ export default function TourEditor({ projectId, initialData, fallbackName }: Tou
         open={linkModalOpen}
         mode={pendingCoords ? 'create' : 'edit'}
         candidateScenes={candidateScenes}
+        initialKind={editingHotspot?.kind ?? 'navigate'}
         initialTargetId={editingHotspot?.target_scene_id ?? null}
         initialLabel={editingHotspot?.label ?? ''}
+        initialBody={editingHotspot?.body ?? ''}
+        initialLinkUrl={editingHotspot?.link_url ?? ''}
+        arrivalView={
+          editingHotspot?.target_pitch != null && editingHotspot?.target_yaw != null
+            ? { pitch: editingHotspot.target_pitch, yaw: editingHotspot.target_yaw }
+            : null
+        }
         isSaving={isSavingLink}
         onSubmit={handleSubmitLink}
         onDelete={editingHotspot ? handleDeleteLink : undefined}
+        onAimArrival={editingHotspot?.kind !== 'info' ? handleAimArrival : undefined}
+        onClearArrival={handleClearArrival}
         onClose={closeLinkModal}
       />
     </div>

@@ -38,6 +38,8 @@ export function plainPannellumError(msg: string): string {
 
 export interface TourMarkerArgs {
   label: string;
+  /** 'navigate' walks to another scene; 'info' opens a note. */
+  kind?: 'navigate' | 'info';
   /** Editor-only: highlight the currently selected hotspot. */
   selected?: boolean;
   onClick: () => void;
@@ -45,6 +47,9 @@ export interface TourMarkerArgs {
 
 const ARROW_SVG =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
+
+const INFO_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>';
 
 /**
  * Build the DOM for a Biganto-style navigation marker: a glassy circular
@@ -54,32 +59,38 @@ const ARROW_SVG =
 export function buildTourHotspotMarker(hotSpotDiv: HTMLElement, args: TourMarkerArgs) {
   hotSpotDiv.classList.add('tour-nav-hotspot');
 
+  // An information tag is deliberately quieter than a doorway: smaller, warm
+  // rather than white, and it does not pulse. Pulsing says "walk here", and a
+  // room with six material notes in it would be unreadable.
+  const isInfo = args.kind === 'info';
+  const size = isInfo ? 32 : 44;
+
   const ring = document.createElement('div');
   ring.style.cssText = [
-    'width:44px', 'height:44px', 'border-radius:9999px',
-    'background:rgba(255,255,255,.22)',
+    `width:${size}px`, `height:${size}px`, 'border-radius:9999px',
+    isInfo ? 'background:rgba(245,158,11,.55)' : 'background:rgba(255,255,255,.22)',
     'backdrop-filter:blur(4px)', '-webkit-backdrop-filter:blur(4px)',
-    `border:2px solid ${args.selected ? '#f97316' : 'rgba(255,255,255,.9)'}`,
+    `border:2px solid ${args.selected ? '#f97316' : isInfo ? 'rgba(255,237,213,.95)' : 'rgba(255,255,255,.9)'}`,
     'color:#fff', 'display:flex', 'align-items:center', 'justify-content:center',
     'cursor:pointer', 'transform:translate(-50%,-50%)',
     'box-shadow:0 2px 10px rgba(0,0,0,.35)',
     'transition:transform .15s ease, background .15s ease',
     args.selected ? 'background:rgba(249,115,22,.45)' : '',
   ].join(';');
-  ring.innerHTML = ARROW_SVG;
+  ring.innerHTML = isInfo ? INFO_SVG : ARROW_SVG;
 
   const halo = document.createElement('div');
   halo.style.cssText = [
-    'position:absolute', 'left:0', 'top:0', 'width:44px', 'height:44px',
+    'position:absolute', 'left:0', 'top:0', `width:${size}px`, `height:${size}px`,
     'border-radius:9999px', 'border:2px solid rgba(255,255,255,.55)',
     'transform:translate(-50%,-50%)', 'pointer-events:none',
-    'animation:tour-hotspot-pulse 2.2s ease-out infinite',
+    isInfo ? 'display:none' : 'animation:tour-hotspot-pulse 2.2s ease-out infinite',
   ].join(';');
 
   const label = document.createElement('div');
   label.textContent = args.label;
   label.style.cssText = [
-    'position:absolute', 'top:26px', 'left:0', 'transform:translateX(-50%)',
+    'position:absolute', `top:${isInfo ? 20 : 26}px`, 'left:0', 'transform:translateX(-50%)',
     'padding:3px 10px', 'border-radius:9999px',
     'background:rgba(0,0,0,.55)', 'color:#fff',
     'font-size:12px', 'font-weight:600', 'white-space:nowrap',
