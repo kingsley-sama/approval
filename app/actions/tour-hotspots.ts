@@ -1,7 +1,10 @@
 'use server';
 
 import { supabaseAdmin } from '@/lib/supabase';
-import { requireUser } from '@/lib/auth/require-user';
+import {
+  requireTourAccessForScene,
+  requireTourAccessForHotspot,
+} from '@/lib/auth/require-user';
 import { CreateTourHotspotSchema, UpdateTourHotspotSchema } from '@/lib/validation/schemas';
 import { revalidatePath } from 'next/cache';
 import type { TourHotspotRecord } from './tour-projects';
@@ -40,7 +43,7 @@ export async function createTourHotspot(
   },
   projectId: string,
 ): Promise<TourHotspotResult> {
-  await requireUser();
+  await requireTourAccessForScene(input.sceneId);
 
   const parsed = CreateTourHotspotSchema.safeParse(input);
   if (!parsed.success) {
@@ -84,7 +87,7 @@ export async function updateTourHotspot(
   },
   projectId: string,
 ): Promise<TourHotspotResult> {
-  await requireUser();
+  await requireTourAccessForHotspot(input.hotspotId);
 
   const parsed = UpdateTourHotspotSchema.safeParse(input);
   if (!parsed.success) {
@@ -129,7 +132,7 @@ export async function deleteTourHotspot(
   hotspotId: string,
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  await requireUser();
+  await requireTourAccessForHotspot(hotspotId);
 
   const { error } = await supabaseAdmin
     .from('tour_hotspots')

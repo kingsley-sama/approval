@@ -118,3 +118,25 @@ export async function requireTourAccessForComment(commentId: string) {
   if (!projectId) throw new Error('Forbidden');
   return requireTourAccess(projectId);
 }
+
+/** The tour a navigation link belongs to, via the scene it sits in. */
+async function tourProjectIdForHotspot(hotspotId: string): Promise<string | null> {
+  if (!hotspotId) return null;
+  const { data } = await (supabaseAdmin as any)
+    .from('tour_hotspots')
+    .select('scene_id')
+    .eq('id', hotspotId)
+    .maybeSingle();
+  return data?.scene_id ? tourProjectIdForScene(data.scene_id) : null;
+}
+
+/**
+ * Guard for an action that only carries a navigation-link id. The tour is
+ * resolved from the link itself rather than from a projectId the caller sent,
+ * which a caller could otherwise set to a tour they do have access to.
+ */
+export async function requireTourAccessForHotspot(hotspotId: string) {
+  const projectId = await tourProjectIdForHotspot(hotspotId);
+  if (!projectId) throw new Error('Forbidden');
+  return requireTourAccess(projectId);
+}
