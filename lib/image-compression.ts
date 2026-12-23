@@ -166,6 +166,32 @@ export async function compressImageFiles(files: File[]): Promise<File[]> {
   return Promise.all(files.map(compressImageFile));
 }
 
+/**
+ * The result shape for a file that is deliberately kept as-is, so a caller that
+ * decides per-upload whether to compress (see lib/attachment-quality.ts) can
+ * treat both outcomes identically. `didCompress: false` makes the UI show the
+ * real size rather than a saving that never happened.
+ */
+export function keepOriginalWithStats(file: File): CompressionResult {
+  return {
+    file,
+    originalSize: file.size,
+    compressedSize: file.size,
+    didCompress: false,
+  };
+}
+
+/**
+ * Compress only when `compress` is true. The single entry point for attachment
+ * uploads, where a customer's file must never be re-encoded.
+ */
+export async function compressImageIfWanted(
+  file: File,
+  compress: boolean,
+): Promise<CompressionResult> {
+  return compress ? compressImageWithStats(file) : keepOriginalWithStats(file);
+}
+
 /** Compress an array of files, keeping per-file size stats in place-order. */
 export async function compressImageFilesWithStats(files: File[]): Promise<CompressionResult[]> {
   return Promise.all(files.map(compressImageWithStats));

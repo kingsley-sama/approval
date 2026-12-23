@@ -5,6 +5,9 @@ interface CompressionInfoProps {
   originalSize?: number;
   compressedSize?: number;
   didCompress?: boolean;
+  /** The file was kept whole on purpose (customer upload, or HD chosen),
+   *  rather than simply being too small to benefit from compression. */
+  fullQuality?: boolean;
   className?: string;
 }
 
@@ -17,6 +20,7 @@ export function CompressionInfo({
   originalSize,
   compressedSize,
   didCompress,
+  fullQuality = false,
   className,
 }: CompressionInfoProps) {
   if (originalSize == null || compressedSize == null) return null;
@@ -31,6 +35,14 @@ export function CompressionInfo({
           {formatFileSize(originalSize)} → {formatFileSize(compressedSize)}
           {pct > 0 && <span className="font-semibold"> ({pct}% smaller)</span>}
         </span>
+      </span>
+    );
+  }
+
+  if (fullQuality) {
+    return (
+      <span className={`text-[10px] text-blue-600 ${className ?? ''}`}>
+        {formatFileSize(originalSize)} · full quality
       </span>
     );
   }

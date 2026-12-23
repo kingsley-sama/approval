@@ -1,4 +1,3 @@
-import { compressImageFile } from '@/lib/image-compression';
 import { validateAttachments } from '@/lib/comment-attachments';
 import type { AttachmentRecord } from '@/app/actions/storage';
 
@@ -16,23 +15,24 @@ export interface ShareUploadResult {
  * (`/api/share/attachment`). Mirrors `uploadCommentAttachments` but is gated by
  * the share token + guest name instead of a session — the server derives the
  * project from the comment, so no projectId is needed here.
+ *
+ * Nothing is re-encoded here. Everything arriving through a share link is a
+ * customer upload, and a customer's file is stored exactly as they sent it
+ * (see lib/attachment-quality.ts). Keeping that rule in this function, rather
+ * than in a flag each caller has to remember, is what makes it hold.
  */
 export async function uploadShareCommentAttachments(
   token: string,
   commentId: string,
   userName: string,
   files: File[],
-  // When the caller already compressed the images, skip re-encoding so the
-  // uploaded file matches what the user was shown.
-  skipCompression = false,
 ): Promise<ShareUploadResult> {
   const failed: string[] = [];
   const uploaded: UploadedAttachment[] = [];
 
   for (const rawFile of files) {
     try {
-      // Shrink images in the browser before uploading (PDFs/other pass through).
-      const file = skipCompression ? rawFile : await compressImageFile(rawFile);
+      const file = rawFile;
 
       const signRes = await fetch('/api/share/attachment', {
         method: 'POST',

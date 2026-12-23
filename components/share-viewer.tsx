@@ -473,7 +473,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
 
   const handleGuestAddAttachment = useCallback(async (commentId: string, files: File[]) => {
     if (!guestName) return;
-    const { uploaded, failed } = await uploadShareCommentAttachments(token, commentId, guestName, files, true);
+    const { uploaded, failed } = await uploadShareCommentAttachments(token, commentId, guestName, files);
     if (uploaded.length) {
       updatePinAttachments(commentId, prev => [...prev, ...uploaded]);
     }
@@ -507,7 +507,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
   // Used by the thread-detail reply composer to upload attachments on a reply.
   const handleGuestUploadAttachments = useCallback(async (commentId: string, files: File[]) => {
     if (!guestName) return { failed: files.map(f => f.name) };
-    const { failed } = await uploadShareCommentAttachments(token, commentId, guestName, files, true);
+    const { failed } = await uploadShareCommentAttachments(token, commentId, guestName, files);
     return { failed };
   }, [guestName, token]);
 
@@ -649,7 +649,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
         // Upload any attachments now that we have the real comment id.
         if (attachmentFiles.length > 0) {
           const { uploaded, failed } = await uploadShareCommentAttachments(
-            token, realPin.id, guestName, attachmentFiles, true,
+            token, realPin.id, guestName, attachmentFiles,
           );
           if (uploaded.length) {
             updatePinAttachments(realPin.id, prev => [...prev, ...uploaded]);
@@ -959,6 +959,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
             restrictAttachmentsToOwn
             currentUser={guestName || 'Guest'}
             userRole="member"
+            uploaderRole="customer"
           />
         )}
 
@@ -1196,6 +1197,7 @@ export default function ShareViewer({ shareLink, resourceData, token, website }:
             existingPin={existingPin as any}
             currentUser={guestName || 'Guest'}
             userRole="member"
+            uploaderRole="customer"
             onClose={() => {
               setShowModal(false);
               setIsNewPin(false);

@@ -14,7 +14,12 @@ import CommentEditor from './comment-editor';
 import { getCurrentUser } from '@/app/actions/comments';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { uploadCommentAttachments, validateAttachments } from '@/lib/comment-attachments';
-import { compressImageWithStats } from '@/lib/image-compression';
+import { compressImageIfWanted } from '@/lib/image-compression';
+import {
+  shouldCompressAttachment,
+  readFullQualityPreference,
+  type AttachmentUploader,
+} from '@/lib/attachment-quality';
 import { CompressionInfo } from '@/components/compression-info';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
 
@@ -79,6 +84,8 @@ interface CommentsSidebarProps {
   /** Only allow deleting attachments on comments the current user authored
    *  (used for share-link guests). */
   restrictAttachmentsToOwn?: boolean;
+  /** Who is attaching: the share view passes 'customer'. */
+  uploaderRole?: AttachmentUploader;
 }
 
 const ELEVATED_ROLES = ['admin', 'pm'];
@@ -112,6 +119,8 @@ interface ThreadDetailProps {
   createReplyFn?: (commentId: string, content: string, userName: string) => Promise<{ success: boolean; reply?: CommentReply; error?: string }>;
   uploadAttachmentsFn?: (commentId: string, files: File[]) => Promise<{ failed: string[] }>;
   restrictAttachmentsToOwn?: boolean;
+  /** A customer's reply attachments are never re-encoded. */
+  uploaderRole?: AttachmentUploader;
 }
 
 function formatBytes(bytes: number): string {
@@ -120,9 +129,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComment, onDeleteAttachment, onDeleteComment, onRetractComment, currentUser, userRole, projectId, allowReply, createReplyFn, uploadAttachmentsFn, restrictAttachmentsToOwn }: ThreadDetailProps) {
+function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComment, onDeleteAttachment, onDeleteComment, onRetractComment, currentUser, userRole, projectId, allowReply, createReplyFn, uploadAttachmentsFn, restrictAttachmentsToOwn, uploaderRole = 'team' }: ThreadDetailProps) {
   const [reply, setReply] = useState('');
   const [replies, setReplies] = useState<CommentReply[]>([]);
+  // The team's remembered quality choice; read after mount (no localStorage in SSR).
+  const [teamFullQuality, setTeamFullQuality] = useState(false);
+  useEffect(() => {
+    setTeamFullQuality(readFullQualityPreference());
+  }, []);
+  const compressReplyAttachments = shouldCompressAttachment(uploaderRole, teamFullQuality);
   const [isLoadingReplies, setIsLoadingReplies] = useState(true);
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [currentUserName, setCurrentUserName] = useState(currentUser || 'You');
@@ -391,10 +406,12 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
     const { valid, errors } = validateAttachments(files);
     if (errors.length) setReplyAttachmentError(errors.join('; '));
     if (!valid.length) return;
-    // Compress images now so the chip can show the savings before sending.
+    // Compress images now so the chip can show the savings before sending. A
+    // customer's files, and the team's when full quality is on, pass through.
     const pending = await Promise.all(
       valid.map(async file => {
-        const { file: out, originalSize, compressedSize, didCompress } = await compressImageWithStats(file);
+        const { file: out, originalSize, compressedSize, didCompress } =
+          await compressImageIfWanted(file, compressReplyAttachments);
         return { id: crypto.randomUUID(), file: out, originalSize, compressedSize, didCompress };
       }),
     );
@@ -944,6 +961,7 @@ function ThreadDetail({ pin, onBack, onResolve, readOnly, canResolve, onEditComm
                         originalSize={p.originalSize}
                         compressedSize={p.compressedSize}
                         didCompress={p.didCompress}
+                        fullQuality={!compressReplyAttachments}
                         className="shrink-0"
                       />
                     : <span className="text-muted-foreground shrink-0">{formatBytes(p.file.size)}</span>
@@ -1088,6 +1106,7 @@ export default function CommentsSidebar({
   createReplyFn,
   uploadAttachmentsFn,
   restrictAttachmentsToOwn,
+  uploaderRole = 'team',
 }: CommentsSidebarProps) {
   const [expandedImages, setExpandedImages] = useState<string[]>([currentImageId]);
   const [activeTab, setActiveTab] = useState<'active' | 'resolved'>('active');
@@ -1548,6 +1567,7 @@ export default function CommentsSidebar({
             }}
             currentUser={currentUser}
             userRole={userRole}
+            uploaderRole={uploaderRole}
             projectId={projectId}
             allowReply={allowReply}
             createReplyFn={createReplyFn}

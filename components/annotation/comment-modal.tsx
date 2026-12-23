@@ -8,7 +8,13 @@ import CommentBody from './comment-body';
 import { getRepliesForComment, createReply, type CommentReply } from '@/app/actions/replies';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
-import { compressImageWithStats } from '@/lib/image-compression';
+import { compressImageIfWanted } from '@/lib/image-compression';
+import {
+  shouldCompressAttachment,
+  readFullQualityPreference,
+  writeFullQualityPreference,
+  type AttachmentUploader,
+} from '@/lib/attachment-quality';
 import { CompressionInfo } from '@/components/compression-info';
 import { canDeleteAttachment as isAttachmentDeletable } from '@/lib/attachment-permissions';
 import { isCustomerComment } from '@/lib/comment-permissions';
@@ -70,6 +76,9 @@ interface CommentModalProps {
   /** Override how a reply is created (e.g. share-link guests post via the
    *  token-validated API instead of the authenticated server action). */
   createReplyFn?: (commentId: string, content: string, userName: string) => Promise<{ success: boolean; reply?: CommentReply; error?: string }>;
+  /** Who is attaching. A customer's files are never re-encoded; the team picks
+   *  per browser. Defaults to the team, so only the share view must opt in. */
+  uploaderRole?: AttachmentUploader;
 }
 
 const ELEVATED_ROLES = ['admin', 'pm'];
@@ -103,8 +112,26 @@ export default function CommentModal({
   onUndoShape,
   canUndoShape = false,
   createReplyFn,
+  uploaderRole = 'team',
 }: CommentModalProps) {
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
+
+  // The team's remembered choice. Read after mount so the server render and the
+  // first client render agree; localStorage does not exist during SSR.
+  const [fullQuality, setFullQuality] = useState(false);
+  useEffect(() => {
+    setFullQuality(readFullQualityPreference());
+  }, []);
+
+  const toggleFullQuality = () => {
+    setFullQuality(prev => {
+      const next = !prev;
+      writeFullQualityPreference(next);
+      return next;
+    });
+  };
+
+  const compressAttachments = shouldCompressAttachment(uploaderRole, fullQuality);
 
   const handleDeleteAttachmentClick = async (attachmentId: string) => {
     if (!existingPin || !onDeleteAttachment) return;
@@ -397,10 +424,12 @@ export default function CommentModal({
     const { valid, errors } = validateFiles(files);
     if (errors.length) setAttachmentError(errors.join('; '));
     if (!valid.length) return;
-    // Compress images now so the chip can show the savings before sending.
+    // Compress images now so the chip can show the savings before sending. A
+    // customer's files, and the team's when full quality is on, pass through.
     const pending = await Promise.all(
       valid.map(async file => {
-        const { file: out, originalSize, compressedSize, didCompress } = await compressImageWithStats(file);
+        const { file: out, originalSize, compressedSize, didCompress } =
+          await compressImageIfWanted(file, compressAttachments);
         return { id: crypto.randomUUID(), file: out, originalSize, compressedSize, didCompress };
       }),
     );
@@ -416,9 +445,11 @@ export default function CommentModal({
 
     setIsUploadingAttachment(true);
     try {
-      // Compress before handing off; the parent uploads with skipCompression.
-      const compressed = await Promise.all(valid.map(f => compressImageWithStats(f).then(r => r.file)));
-      await onAddAttachment(existingPin.id, compressed);
+      // Settle quality before handing off; the parent uploads with skipCompression.
+      const prepared = await Promise.all(
+        valid.map(f => compressImageIfWanted(f, compressAttachments).then(r => r.file)),
+      );
+      await onAddAttachment(existingPin.id, prepared);
     } finally {
       setIsUploadingAttachment(false);
     }
@@ -862,6 +893,7 @@ export default function CommentModal({
                       originalSize={a.originalSize}
                       compressedSize={a.compressedSize}
                       didCompress={a.didCompress}
+                      fullQuality={!compressAttachments}
                       className="shrink-0"
                     />
                   : <span className="text-gray-400 shrink-0">{formatBytes(a.file.size)}</span>
@@ -1023,6 +1055,28 @@ export default function CommentModal({
                     )}
                   </button>
                 </IconTooltip>
+                {uploaderRole === 'team' && (
+                  <IconTooltip
+                    label={
+                      fullQuality
+                        ? 'Full quality on — attachments upload as the original file'
+                        : 'Full quality off — images are compressed to save space'
+                    }
+                  >
+                    <button
+                      onClick={toggleFullQuality}
+                      aria-pressed={fullQuality}
+                      aria-label="Upload attachments at full quality"
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide transition-colors duration-150 ${
+                        fullQuality
+                          ? 'bg-blue-100 text-blue-600'
+                          : 'hover:bg-gray-100 text-gray-400'
+                      }`}
+                    >
+                      HD
+                    </button>
+                  </IconTooltip>
+                )}
               </>
             )}
           </div>
